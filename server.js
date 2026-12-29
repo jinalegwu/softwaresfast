@@ -58,6 +58,10 @@ function writeEnrollments(enrollments) {
 function findEnrollmentByEmail(email) {
   return readEnrollments().find((enrollment) => enrollment.email === email);
 }
+function hasCurrentPasscode(enrollment) {
+  const expiresAt = Date.parse(enrollment.passcodeExpiresAt);
+  return Number.isFinite(expiresAt) && expiresAt > Date.now();
+}
 
 // ---- Helpers ----
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -239,6 +243,13 @@ const enrollmentLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many enrollment submissions. Please try again later.' },
 });
+const passcodeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many approval-code requests. Please try again later.' },
+});
 const reviewLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 60,
@@ -311,9 +322,38 @@ app.post('/api/enrollments', enrollmentLimiter, (req, res) => {
   res.status(201).json({ enrollment: { id, name, status: enrollment.status, submittedAt: enrollment.submittedAt } });
 });
 
+app.post('/api/enrollments/:enrollmentId/passcode', passcodeLimiter, (req, res) => {
+  const enrollments = readEnrollments();
+  const enrollment = enrollments.find((item) => item.id === req.params.enrollmentId);
+  if (!enrollment) {
+    return res.status(404).json({ error: 'Pending enrollment not found.' });
+  }
+  if (enrollment.passcodeHash && hasCurrentPasscode(enrollment)) {
+    return res.status(409).json({ error: 'A passcode has already been generated for this enrollment. Use the saved passcode or contact enrollment staff.' });
+  }
+  if (enrollment.status !== 'pending') {
+    const canRenewExpiredApproval = enrollment.status === 'approved' &&
+      enrollment.passcodeStatus === 'approved' &&
+      !hasCurrentPasscode(enrollment);
+    if (!canRenewExpiredApproval) {
+      return res.status(409).json({ error: 'This enrollment is already approved or closed. Contact enrollment staff for help.' });
+    }
+    enrollment.status = 'pending';
+  }
+
+  const passcode = crypto.randomBytes(12).toString('hex').toUpperCase();
+  enrollment.passcodeHash = crypto.createHash('sha256').update(passcode).digest('hex');
+  enrollment.passcodeStatus = 'pending';
+  enrollment.passcodeIssuedAt = new Date().toISOString();
+  enrollment.passcodeExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  writeEnrollments(enrollments);
+  res.status(201).json({ passcode, expiresAt: enrollment.passcodeExpiresAt });
+});
+
 // Register a student account
 app.post('/api/auth/register', authLimiter, async (req, res) => {
   let name = String(req.body.name || '').trim();
+  let enrollmentToConsume = null;
   const email = normalizeEmail(req.body.email);
   const password = String(req.body.password || '');
 
@@ -328,10 +368,16 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     }
   } else {
     const enrollment = findEnrollmentByEmail(email);
-    if (!enrollment || enrollment.status !== 'approved') {
-      return res.status(403).json({ error: 'Submit your enrollment first and wait for staff approval before creating a student account.' });
+    const passcode = String(req.body.approvalCode || '').replace(/[\s-]/g, '').toUpperCase();
+    const suppliedHash = crypto.createHash('sha256').update(passcode).digest();
+    const storedHash = enrollment && enrollment.passcodeHash ? Buffer.from(enrollment.passcodeHash, 'hex') : Buffer.alloc(32);
+    const passcodeMatches = storedHash.length === suppliedHash.length && crypto.timingSafeEqual(storedHash, suppliedHash);
+    if (!enrollment || enrollment.status !== 'approved' || enrollment.passcodeStatus !== 'approved' ||
+        !hasCurrentPasscode(enrollment) || !passcodeMatches) {
+      return res.status(403).json({ error: 'Enter the valid passcode approved by enrollment staff. Your enrollment must also be approved.' });
     }
     name = enrollment.name;
+    enrollmentToConsume = { id: enrollment.id, passcodeHash: suppliedHash.toString('hex') };
   }
   if (findByEmail(email)) return res.status(409).json({ error: 'An account with this email already exists.' });
 
@@ -339,6 +385,17 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
   const students = readStudents();
   if (students.some((existing) => existing.email === email)) {
     return res.status(409).json({ error: 'An account with this email already exists.' });
+  }
+  let enrollmentRecords;
+  if (enrollmentToConsume) {
+    enrollmentRecords = readEnrollments();
+    const enrollment = enrollmentRecords.find((item) => item.id === enrollmentToConsume.id);
+    if (!enrollment || enrollment.status !== 'approved' || enrollment.passcodeStatus !== 'approved' ||
+        !hasCurrentPasscode(enrollment) || enrollment.passcodeHash !== enrollmentToConsume.passcodeHash) {
+      return res.status(409).json({ error: 'This approval passcode has already been used or expired.' });
+    }
+    enrollment.passcodeStatus = 'used';
+    enrollment.passcodeUsedAt = new Date().toISOString();
   }
   const student = {
     id: crypto.randomUUID(),
@@ -349,6 +406,7 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
   };
   students.push(student);
   writeStudents(students);
+  if (enrollmentRecords) writeEnrollments(enrollmentRecords);
 
   issueSession(res, student);
   res.status(201).json({ student: publicStudent(student) });
@@ -392,8 +450,10 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 app.get('/api/enrollments/pending', requireVerifier, (req, res) => {
   const enrollments = readEnrollments()
     .filter((enrollment) => enrollment.status === 'pending')
-    .map(({ id, name, email, phone, program, idType, submittedAt }) => ({
+    .map(({ id, name, email, phone, program, idType, submittedAt, passcodeStatus, passcodeIssuedAt, passcodeExpiresAt }) => ({
       id, name, email, phone, program, idType, submittedAt,
+      passcodeStatus: passcodeExpiresAt && !hasCurrentPasscode({ passcodeExpiresAt }) ? 'expired' : (passcodeStatus || 'not_requested'),
+      passcodeIssuedAt,
     }))
     .sort((a, b) => new Date(a.submittedAt) - new Date(b.submittedAt));
   res.json({ enrollments });
@@ -429,8 +489,14 @@ app.post('/api/enrollments/:enrollmentId/review', requireVerifier, reviewLimiter
   const enrollment = enrollments.find((item) => item.id === req.params.enrollmentId);
   if (!enrollment) return res.status(404).json({ error: 'Enrollment not found.' });
   if (enrollment.status !== 'pending') return res.status(409).json({ error: 'This enrollment has already been reviewed.' });
+  if (status === 'approved' &&
+      (enrollment.passcodeStatus !== 'pending' || !hasCurrentPasscode(enrollment))) {
+    return res.status(409).json({ error: 'The student must generate a current approval passcode before staff can approve this enrollment.' });
+  }
 
   enrollment.status = status;
+  if (status === 'approved') enrollment.passcodeStatus = 'approved';
+  if (status === 'rejected') enrollment.passcodeStatus = 'rejected';
   enrollment.reviewedAt = new Date().toISOString();
   enrollment.reviewedBy = req.student.email;
   enrollment.reviewNote = note;

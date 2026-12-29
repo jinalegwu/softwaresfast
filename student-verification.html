@@ -103,6 +103,12 @@
       addDetail(details, 'Program', enrollment.program);
       addDetail(details, 'Identity document', enrollment.idType === 'passport' ? 'International Passport' : 'National ID');
       addDetail(details, 'Submitted', new Date(enrollment.submittedAt).toLocaleString());
+      const codeStatus = {
+        pending: 'Passcode generated — awaiting staff approval',
+        expired: 'Passcode expired — student must request a new one',
+        not_requested: 'Waiting for student to generate a passcode',
+      }[enrollment.passcodeStatus] || enrollment.passcodeStatus;
+      addDetail(details, 'Approval passcode', codeStatus);
       card.append(details);
 
       const documents = document.createElement('div');
@@ -133,11 +139,15 @@
 
       const actions = document.createElement('div');
       actions.className = 'actions';
-      [['rejected', 'Reject', 'reject'], ['approved', 'Approve enrollment', 'approve']].forEach(([decision, label, className]) => {
+      [['rejected', 'Reject enrollment', 'reject'], ['approved', '3. Approve enrollment and passcode', 'approve']].forEach(([decision, label, className]) => {
         const button = text('button', label);
         button.type = 'button';
         button.className = className;
         button.dataset.decision = decision;
+        if (decision === 'approved' && enrollment.passcodeStatus !== 'pending') {
+          button.disabled = true;
+          button.title = 'The student must generate a passcode before staff can approve.';
+        }
         actions.append(button);
       });
       card.append(actions);
@@ -167,7 +177,7 @@
 
     queue.addEventListener('click', async (event) => {
       const button = event.target.closest('button[data-decision]');
-      if (!button) return;
+      if (!button || button.disabled) return;
       if (button.dataset.decision === 'rejected' && !window.confirm('Reject this enrollment? The student will need to submit again.')) return;
       const card = button.closest('.application');
       const note = card.querySelector('textarea').value.trim();

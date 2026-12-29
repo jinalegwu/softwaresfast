@@ -176,9 +176,9 @@
     </section>
 
     <div class="progress" aria-label="Enrollment progress">
-      <div class="progress-step active" id="progressProfile">1. Student details</div>
-      <div class="progress-step" id="progressFace">2. Face ID setup</div>
-      <div class="progress-step" id="progressComplete">3. Enrollment complete</div>
+      <div class="progress-step active" id="progressProfile">1. Submit enrollment</div>
+      <div class="progress-step" id="progressFace">2. Generate approval code</div>
+      <div class="progress-step" id="progressComplete">3. Staff approval</div>
     </div>
 
     <div class="enrollment-grid">
@@ -221,7 +221,7 @@
             <input id="consent" name="consent" type="checkbox" required>
             <span>I consent to my enrollment photo and identity document being securely reviewed and stored for student verification and access.</span>
           </label>
-          <button class="primary submit" type="submit">Continue to Face ID setup</button>
+          <button class="primary submit" type="submit">1. Submit enrollment information</button>
         </form>
       </section>
 
@@ -265,6 +265,16 @@
           <strong>Privacy:</strong> Your photo and ID are encrypted in private server storage and can only be viewed by configured enrollment reviewers. Submit over HTTPS in production; the institute should apply a retention policy to rejected applications.
         </div>
         <div class="completion" id="completionMessage" role="status"></div>
+        <div class="completion" id="passcodePanel">
+          <button class="primary" type="button" id="requestPasscode">2. Generate approval passcode</button>
+          <p id="passcodeStatus" class="status" role="status" aria-live="polite"></p>
+          <div id="passcodeResult" hidden>
+            <p><strong>Save this passcode now. It is shown only once:</strong></p>
+            <p><code id="passcodeValue" style="display:block; margin:.6rem 0; padding:.7rem; background:#fff; border:1px solid #a9d8bd; border-radius:8px; font-size:1.15rem; font-weight:800; letter-spacing:.08em; overflow-wrap:anywhere;"></code></p>
+            <button class="secondary" type="button" id="copyPasscode">Copy passcode</button>
+            <p class="verification-help">Keep the code private and save it for account registration after staff approves your enrollment. The code expires in 24 hours.</p>
+          </div>
+        </div>
       </aside>
     </div>
   </main>
@@ -283,10 +293,17 @@
     const progressFace = document.getElementById('progressFace');
     const progressComplete = document.getElementById('progressComplete');
     const idUpload = document.getElementById('studentIdUpload');
+    const passcodePanel = document.getElementById('passcodePanel');
+    const requestPasscodeButton = document.getElementById('requestPasscode');
+    const passcodeStatus = document.getElementById('passcodeStatus');
+    const passcodeResult = document.getElementById('passcodeResult');
+    const passcodeValue = document.getElementById('passcodeValue');
+    const copyPasscodeButton = document.getElementById('copyPasscode');
     const verificationTabs = document.querySelectorAll('.verification-tab');
     let stream = null;
     let photoCaptured = false;
     let selectedDocType = 'national_id';
+    let submittedEnrollmentId = null;
 
     function setStatus(message, type = '') {
       status.textContent = message;
@@ -316,9 +333,6 @@
         captureButton.disabled = false;
         retakeButton.hidden = true;
         photoCaptured = false;
-        progressProfile.classList.add('complete');
-        progressProfile.classList.remove('active');
-        progressFace.classList.add('active');
         setStatus('Camera is ready. Center your face in the guide, then capture your photo.', 'success');
       } catch (error) {
         setStatus('We could not access your camera. Please allow camera permission and try again.', 'error');
@@ -395,9 +409,6 @@
         return;
       }
       if (!photoCaptured) {
-        progressProfile.classList.add('complete');
-        progressProfile.classList.remove('active');
-        progressFace.classList.add('active');
         setStatus('Please capture your enrollment photo before submitting.', 'error');
         document.getElementById('face-title')?.focus();
         return;
@@ -430,19 +441,63 @@
           photo: canvas.toDataURL('image/jpeg', 0.75),
           idDocument: await fileAsDataUrl(idFile),
         });
-        progressFace.classList.remove('active');
-        progressFace.classList.add('complete');
-        progressComplete.classList.add('active', 'complete');
+        progressProfile.classList.add('complete');
+        progressProfile.classList.remove('active');
+        progressFace.classList.remove('complete');
+        progressFace.classList.add('active');
+        progressComplete.classList.remove('active');
         completion.replaceChildren();
         const heading = document.createElement('strong');
-        heading.textContent = 'Enrollment submitted for review.';
-        completion.append(heading, document.createTextNode(` Thank you, ${enrollment.enrollment.name}. A staff reviewer must approve your details before you can create a student account.`));
+        heading.textContent = 'Step 1 complete: enrollment information submitted.';
+        completion.append(heading, document.createTextNode(` Thank you, ${enrollment.enrollment.name}. Next, generate your approval passcode.`));
         completion.classList.add('show');
+        submittedEnrollmentId = enrollment.enrollment.id;
+        passcodePanel.classList.add('show');
+        Array.from(form.elements).forEach((control) => { control.disabled = true; });
+        submitButton.textContent = 'Enrollment submitted';
         setStatus('Your enrollment and verification documents were submitted securely.', 'success');
       } catch (error) {
         setStatus(error.message, 'error');
       } finally {
-        submitButton.disabled = false;
+        submitButton.disabled = Boolean(submittedEnrollmentId);
+      }
+    });
+
+    requestPasscodeButton.addEventListener('click', async () => {
+      if (!submittedEnrollmentId) return;
+      requestPasscodeButton.disabled = true;
+      passcodeStatus.className = 'status';
+      passcodeStatus.textContent = 'Generating a one-time approval passcode...';
+      try {
+        const response = await fetch(`/api/enrollments/${encodeURIComponent(submittedEnrollmentId)}/passcode`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Could not generate an approval passcode.');
+        passcodeValue.textContent = data.passcode;
+        passcodeResult.hidden = false;
+        requestPasscodeButton.textContent = 'Passcode generated';
+        progressFace.classList.remove('active');
+        progressFace.classList.add('complete');
+        passcodeStatus.className = 'status success';
+        progressComplete.classList.add('active');
+        passcodeStatus.textContent = 'Step 2 complete. Keep the code private and use it to register after staff approval.';
+      } catch (error) {
+        requestPasscodeButton.disabled = false;
+        passcodeStatus.className = 'status error';
+        passcodeStatus.textContent = error.message;
+      }
+    });
+
+    copyPasscodeButton.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(passcodeValue.textContent);
+        copyPasscodeButton.textContent = 'Copied';
+      } catch {
+        passcodeStatus.className = 'status error';
+        passcodeStatus.textContent = 'Clipboard access is unavailable. Select and copy the passcode above.';
       }
     });
 
