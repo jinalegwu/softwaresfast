@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The Softwaresfast Institute interactive classroom for verified students and lecturers.">
+  <title>Classroom | Softwaresfast Institute</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --green: #123d2b;
+      --green-dark: #0c2e20;
+      --gold: #d4af37;
+      --ink: #17251d;
+      --muted: #637268;
+      --paper: #fff;
+      --canvas: #f3f7f3;
+      --line: #dce7de;
+      --danger: #a52c25;
+      --success: #17643b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; color: var(--ink); background: var(--canvas); font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif; }
+    a { color: inherit; }
+    button, textarea { font: inherit; }
+    .topbar { background: var(--green-dark); color: #fff; }
+    .topbar-inner, main { width: min(1050px, calc(100% - 2rem)); margin: 0 auto; }
+    .topbar-inner { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    .brand { color: var(--gold); font-weight: 900; letter-spacing: .07em; text-decoration: none; }
+    .nav-links { display: flex; gap: .55rem; flex-wrap: wrap; }
+    .nav-links a { padding: .45rem .8rem; border: 1px solid rgba(255,255,255,.25); border-radius: 999px; text-decoration: none; font-size: .9rem; }
+    .nav-links a:hover { background: rgba(255,255,255,.12); }
+    .hero { padding: 3rem 0 1.5rem; text-align: center; }
+    .eyebrow { color: #806600; font-size: .75rem; font-weight: 900; letter-spacing: .16em; text-transform: uppercase; }
+    h1 { margin: .45rem 0 .65rem; font-size: clamp(2.2rem, 6vw, 3.6rem); line-height: 1.05; color: var(--green-dark); }
+    .hero p { max-width: 650px; margin: 0 auto; color: var(--muted); line-height: 1.7; }
+    .access-card, .composer, .post-card { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 24px rgba(12,46,32,.06); }
+    .access-card { margin: 1.5rem auto 1rem; max-width: 760px; padding: 1.2rem 1.35rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    .access-copy h2 { margin: 0 0 .25rem; font-size: 1.05rem; }
+    .access-copy p { margin: 0; color: var(--muted); font-size: .9rem; line-height: 1.5; }
+    .verify-button, .submit-button { border: 0; border-radius: 10px; padding: .75rem 1rem; font-weight: 800; cursor: pointer; }
+    .verify-button, .submit-button { background: var(--green); color: #fff; }
+    .verify-button:hover, .submit-button:hover { background: var(--green-dark); }
+    button:disabled { opacity: .58; cursor: wait; }
+    .access-status { min-height: 1.3rem; max-width: 760px; margin: 0 auto 1rem; color: var(--muted); text-align: center; font-size: .9rem; }
+    .access-status.error { color: var(--danger); font-weight: 700; }
+    .access-status.success { color: var(--success); font-weight: 700; }
+    .classroom { display: none; max-width: 760px; margin: 0 auto; padding: .5rem 0 4rem; }
+    .classroom.visible { display: block; }
+    .classroom-heading { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; margin: 1.5rem 0 .75rem; }
+    .classroom-heading h2 { margin: 0; color: var(--green-dark); font-size: 1.4rem; }
+    .member-label { color: var(--muted); font-size: .85rem; text-align: right; }
+    .verified { display: inline-flex; align-items: center; gap: .35rem; margin-top: .2rem; color: var(--success); font-weight: 800; }
+    .verified-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #fff; background: var(--success); font-size: .7rem; }
+    .composer { padding: 1.2rem; }
+    .composer label { display: block; margin-bottom: .6rem; font-weight: 800; }
+    textarea { display: block; width: 100%; min-height: 100px; resize: vertical; padding: .8rem .9rem; border: 1px solid #cbd9ce; border-radius: 10px; color: var(--ink); background: #fcfdfc; }
+    textarea:focus { outline: 3px solid rgba(26,92,58,.14); border-color: var(--green); }
+    .composer-footer { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: .75rem; }
+    .form-status { min-height: 1.2rem; margin: 0; color: var(--muted); font-size: .85rem; }
+    .form-status.error { color: var(--danger); }
+    .feed { display: grid; gap: 1rem; margin-top: 1rem; }
+    .post-card { padding: 1.2rem; }
+    .post-header { display: flex; align-items: center; gap: .7rem; }
+    .avatar { display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; border-radius: 50%; color: var(--green); background: #e8f1e9; font-weight: 900; }
+    .author-name { font-weight: 850; }
+    .role { display: inline-block; margin-left: .35rem; padding: .1rem .5rem; border-radius: 999px; color: #674f00; background: #fbf3d9; font-size: .7rem; font-weight: 900; vertical-align: middle; }
+    .role.student { color: #315a46; background: #e8f1e9; }
+    time { display: block; margin-top: .12rem; color: var(--muted); font-size: .78rem; }
+    .post-content { margin: 1rem 0; line-height: 1.65; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .comment-list { display: grid; gap: .8rem; margin: 0 0 1rem; padding-top: .9rem; border-top: 1px solid var(--line); }
+    .comment { padding-left: .8rem; border-left: 2px solid #dce7de; }
+    .comment-meta { color: var(--muted); font-size: .82rem; }
+    .comment-content { margin: .25rem 0 .5rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .reply { margin: .5rem 0 0 .8rem; padding-left: .7rem; border-left: 2px solid #e8edf0; }
+    .reply-form { display: flex; gap: .5rem; margin-top: .6rem; }
+    .reply-form textarea { min-height: 42px; height: 42px; }
+    .reply-form .submit-button { flex: 0 0 auto; padding: .55rem .75rem; }
+    .comment-form { display: flex; gap: .55rem; }
+    .comment-form textarea { min-height: 42px; height: 42px; }
+    .comment-form .submit-button { flex: 0 0 auto; padding: .55rem .8rem; }
+    .empty-state { padding: 2rem 1rem; border: 1px dashed #cbd9ce; border-radius: 14px; color: var(--muted); text-align: center; background: rgba(255,255,255,.65); }
+    .empty-state strong { display: block; margin-bottom: .3rem; color: var(--green); }
+    .footer-note { margin: 1.5rem 0 0; color: var(--muted); font-size: .82rem; text-align: center; line-height: 1.6; }
+    @media (max-width: 620px) {
+      .topbar-inner { padding: .8rem 0; align-items: flex-start; flex-direction: column; }
+      .nav-links { width: 100%; }
+      .hero { padding-top: 2.2rem; }
+      .access-card { align-items: flex-start; flex-direction: column; }
+      .verify-button { width: 100%; }
+      .classroom-heading { align-items: flex-start; flex-direction: column; }
+      .member-label { text-align: left; }
+      .composer-footer { align-items: stretch; flex-direction: column; }
+      .composer-footer .submit-button { width: 100%; }
+      .comment-form, .reply-form { align-items: stretch; flex-direction: column; }
+      .comment-form .submit-button, .reply-form .submit-button { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="institute.html">SOFTWARESFAST INSTITUTE</a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="index.html">Main site</a>
+        <a href="institute.html">Institute</a>
+        <a href="login.html?next=classroom">Student login</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="page-title">
+      <div class="eyebrow">Learn together</div>
+      <h1 id="page-title">Classroom</h1>
+      <p>A shared space for lecturers and students to post announcements, ask questions, and keep the conversation going with comments and replies.</p>
+    </section>
+
+    <section class="access-card" aria-labelledby="access-title">
+      <div class="access-copy">
+        <h2 id="access-title">Verify your student access</h2>
+        <p>Sign in with a registered student account, then verify to open the classroom feed.</p>
+      </div>
+      <button class="verify-button" id="verifyButton" type="button">Verify access</button>
+    </section>
+    <p class="access-status" id="accessStatus" role="status" aria-live="polite">Your classroom is locked until your account is verified.</p>
+
+    <section class="classroom" id="classroom" aria-label="Verified classroom feed">
+      <div class="classroom-heading">
+        <h2>Class conversation</h2>
+        <div class="member-label" id="memberLabel"></div>
+      </div>
+      <form class="composer" id="postForm">
+        <label for="postContent">Share a message with the class</label>
+        <textarea id="postContent" maxlength="2000" placeholder="Post an announcement, question, or class update..." required></textarea>
+        <div class="composer-footer">
+          <p class="form-status" id="postStatus" role="status"></p>
+          <button class="submit-button" type="submit">Publish post</button>
+        </div>
+      </form>
+      <div class="feed" id="feed" aria-live="polite"></div>
+      <p class="footer-note">Classroom access is checked by the server. Lecturer labels are assigned to registered accounts configured by the institute.</p>
+    </section>
+  </main>
+
+  <script>
+    const verifyButton = document.getElementById('verifyButton');
+    const accessStatus = document.getElementById('accessStatus');
+    const classroom = document.getElementById('classroom');
+    const memberLabel = document.getElementById('memberLabel');
+    const feed = document.getElementById('feed');
+    const postForm = document.getElementById('postForm');
+    const postContent = document.getElementById('postContent');
+    const postStatus = document.getElementById('postStatus');
+    let verified = false;
+
+    async function request(url, options = {}) {
+      const response = await fetch(url, {
+        credentials: 'same-origin',
+        ...options,
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || (response.status === 401 ? 'Please sign in with a registered account.' : 'The classroom request failed.'));
+      return data;
+    }
+
+    function element(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function addAuthor(parent, author, createdAt) {
+      const meta = element('div', 'comment-meta');
+      const name = element('strong', '', author.name || 'Class member');
+      const role = element('span', `role ${author.role === 'Student' ? 'student' : ''}`, author.role || 'Student');
+      meta.append(name, role);
+      if (createdAt) {
+        const date = element('time', '', new Date(createdAt).toLocaleString());
+        date.dateTime = createdAt;
+        meta.append(date);
+      }
+      parent.append(meta);
+    }
+
+    function makeMessageForm(kind, postId, commentId) {
+      const form = element('form', kind === 'comment' ? 'comment-form' : 'reply-form');
+      form.dataset.kind = kind;
+      form.dataset.postId = postId;
+      if (commentId) form.dataset.commentId = commentId;
+      const input = document.createElement('textarea');
+      input.maxLength = 1000;
+      input.required = true;
+      input.setAttribute('aria-label', kind === 'comment' ? 'Add a comment' : 'Reply to this comment');
+      input.placeholder = kind === 'comment' ? 'Write a comment...' : 'Write a reply...';
+      const button = element('button', 'submit-button', kind === 'comment' ? 'Comment' : 'Reply');
+      button.type = 'submit';
+      form.append(input, button);
+      return form;
+    }
+
+    function renderPosts(posts) {
+      feed.replaceChildren();
+      if (!posts.length) {
+        const empty = element('div', 'empty-state');
+        empty.append(element('strong', '', 'The classroom is ready.'));
+        empty.append(document.createTextNode('Be the first to share a class update or question.'));
+        feed.append(empty);
+        return;
+      }
+      posts.forEach((post) => {
+        const card = element('article', 'post-card');
+        const header = element('div', 'post-header');
+        const avatar = element('div', 'avatar', (post.author.name || 'S').trim().slice(0, 1).toUpperCase());
+        avatar.setAttribute('aria-hidden', 'true');
+        const author = element('div');
+        addAuthor(author, post.author, post.createdAt);
+        header.append(avatar, author);
+        const content = element('p', 'post-content', post.content);
+        card.append(header, content);
+
+        const comments = element('div', 'comment-list');
+        (post.comments || []).forEach((comment) => {
+          const item = element('div', 'comment');
+          addAuthor(item, comment.author, comment.createdAt);
+          item.append(element('p', 'comment-content', comment.content));
+          (comment.replies || []).forEach((reply) => {
+            const replyItem = element('div', 'reply');
+            addAuthor(replyItem, reply.author, reply.createdAt);
+            replyItem.append(element('p', 'comment-content', reply.content));
+            item.append(replyItem);
+          });
+          item.append(makeMessageForm('reply', post.id, comment.id));
+          comments.append(item);
+        });
+        card.append(comments, makeMessageForm('comment', post.id));
+        feed.append(card);
+      });
+    }
+
+    async function loadPosts() {
+      const data = await request('/api/classroom/posts');
+      renderPosts(data.posts);
+    }
+
+    verifyButton.addEventListener('click', async () => {
+      verifyButton.disabled = true;
+      verifyButton.textContent = 'Checking...';
+      accessStatus.className = 'access-status';
+      accessStatus.textContent = 'Checking your registered account...';
+      try {
+        const data = await request('/api/classroom/access');
+        verified = true;
+        classroom.classList.add('visible');
+        const mark = element('span', 'verified-mark', '✓');
+        mark.setAttribute('aria-hidden', 'true');
+        const badge = element('span', 'verified', 'Verified account');
+        badge.prepend(mark);
+        memberLabel.replaceChildren(document.createTextNode(`${data.student.name} · ${data.role}`), document.createElement('br'), badge);
+        accessStatus.className = 'access-status success';
+        accessStatus.textContent = 'Access verified. Welcome to the classroom.';
+        verifyButton.textContent = 'Access verified';
+        await loadPosts();
+      } catch (error) {
+        verified = false;
+        classroom.classList.remove('visible');
+        accessStatus.className = 'access-status error';
+        accessStatus.textContent = `${error.message} Sign in first, or start the classroom backend if this site is hosted statically.`;
+        verifyButton.textContent = 'Try verification again';
+        verifyButton.disabled = false;
+      }
+    });
+
+    postForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!verified) return;
+      postStatus.className = 'form-status';
+      postStatus.textContent = 'Publishing...';
+      const button = postForm.querySelector('button[type="submit"]');
+      button.disabled = true;
+      try {
+        await request('/api/classroom/posts', { method: 'POST', body: JSON.stringify({ content: postContent.value }) });
+        postContent.value = '';
+        postStatus.textContent = '';
+        await loadPosts();
+      } catch (error) {
+        postStatus.className = 'form-status error';
+        postStatus.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    feed.addEventListener('submit', async (event) => {
+      const form = event.target.closest('form[data-kind]');
+      if (!form || !verified) return;
+      event.preventDefault();
+      const input = form.querySelector('textarea');
+      const button = form.querySelector('button');
+      button.disabled = true;
+      try {
+        const endpoint = form.dataset.kind === 'comment'
+          ? `/api/classroom/posts/${encodeURIComponent(form.dataset.postId)}/comments`
+          : `/api/classroom/posts/${encodeURIComponent(form.dataset.postId)}/comments/${encodeURIComponent(form.dataset.commentId)}/replies`;
+        await request(endpoint, { method: 'POST', body: JSON.stringify({ content: input.value }) });
+        await loadPosts();
+      } catch (error) {
+        button.disabled = false;
+        input.setCustomValidity(error.message);
+        input.reportValidity();
+        input.addEventListener('input', () => input.setCustomValidity(''), { once: true });
+      }
+    });
+  </script>
+</body>
+</html>

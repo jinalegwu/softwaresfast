@@ -61,6 +61,7 @@
       <a href="institute.html">Institute</a>
       <a href="student-enrollment.html">Enroll</a>
       <a href="attendance.html">Attendance</a>
+      <a href="classroom.html">Classroom</a>
     </div>
   </div>
 
@@ -251,7 +252,8 @@
         } else {
           const data = await run('login', { email, password });
           setStatus(`Welcome, ${data.student.name}! Redirecting…`, 'success');
-          setTimeout(() => { window.location.href = 'attendance.html'; }, 900);
+          const next = new URLSearchParams(window.location.search).get('next');
+          setTimeout(() => { window.location.href = next === 'classroom' ? 'classroom.html' : 'attendance.html'; }, 900);
         }
       } catch (err) {
         setStatus(err.message || 'Something went wrong. Please try again.', 'error');

@@ -24,8 +24,10 @@ const SESSION_HOURS = 8;
 // ---- Simple JSON file store (swap for a real database in production) ----
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'students.json');
+const CLASSROOM_FILE = path.join(DATA_DIR, 'classroom.json');
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(DB_FILE)) fs.writeFileSync(DB_FILE, '[]');
+if (!fs.existsSync(CLASSROOM_FILE)) fs.writeFileSync(CLASSROOM_FILE, '[]');
 
 function readStudents() {
   return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
@@ -36,11 +38,25 @@ function writeStudents(students) {
 function findByEmail(email) {
   return readStudents().find((s) => s.email === email);
 }
+function readClassroomPosts() {
+  return JSON.parse(fs.readFileSync(CLASSROOM_FILE, 'utf8'));
+}
+function writeClassroomPosts(posts) {
+  fs.writeFileSync(CLASSROOM_FILE, JSON.stringify(posts, null, 2));
+}
 
 // ---- Helpers ----
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const normalizeEmail = (v) => String(v || '').trim().toLowerCase();
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 12);
+const lecturerEmails = new Set(
+  (process.env.LECTURER_EMAILS || '')
+    .split(',')
+    .map(normalizeEmail)
+    .filter(Boolean)
+);
+const classroomRole = (student) => lecturerEmails.has(student.email) ? 'Lecturer' : 'Student';
+const classroomAuthor = (student) => ({ name: student.name, role: classroomRole(student) });
 
 function issueSession(res, student) {
   const token = jwt.sign({ sub: student.id, email: student.email }, JWT_SECRET, {
@@ -64,6 +80,14 @@ function requireAuth(req, res, next) {
 }
 
 const publicStudent = (s) => ({ id: s.id, name: s.name, email: s.email });
+function requireRegisteredStudent(req, res, next) {
+  requireAuth(req, res, () => {
+    const student = readStudents().find((s) => s.id === req.user.sub);
+    if (!student) return res.status(401).json({ error: 'Not authenticated.' });
+    req.student = student;
+    next();
+  });
+}
 
 // ---- App ----
 const app = express();
@@ -92,6 +116,13 @@ const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many attempts. Please try again later.' },
+});
+const classroomLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many classroom updates. Please try again later.' },
 });
 
 // Register a student account
@@ -149,6 +180,78 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
   const student = readStudents().find((s) => s.id === req.user.sub);
   if (!student) return res.status(401).json({ error: 'Not authenticated.' });
   res.json({ student: publicStudent(student) });
+});
+
+// Classroom access and messages are available only to registered, signed-in accounts.
+app.get('/api/classroom/access', requireRegisteredStudent, (req, res) => {
+  res.json({ student: publicStudent(req.student), role: classroomRole(req.student) });
+});
+
+app.get('/api/classroom/posts', requireRegisteredStudent, (req, res) => {
+  const posts = readClassroomPosts()
+    .slice()
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  res.json({ posts });
+});
+
+app.post('/api/classroom/posts', requireRegisteredStudent, classroomLimiter, (req, res) => {
+  const content = String(req.body.content || '').trim();
+  if (!content || content.length > 2000) {
+    return res.status(400).json({ error: 'A post must be between 1 and 2,000 characters.' });
+  }
+  const posts = readClassroomPosts();
+  const post = {
+    id: crypto.randomUUID(),
+    author: classroomAuthor(req.student),
+    content,
+    createdAt: new Date().toISOString(),
+    comments: [],
+  };
+  posts.push(post);
+  writeClassroomPosts(posts);
+  res.status(201).json({ post });
+});
+
+app.post('/api/classroom/posts/:postId/comments', requireRegisteredStudent, classroomLimiter, (req, res) => {
+  const content = String(req.body.content || '').trim();
+  if (!content || content.length > 1000) {
+    return res.status(400).json({ error: 'A comment must be between 1 and 1,000 characters.' });
+  }
+  const posts = readClassroomPosts();
+  const post = posts.find((item) => item.id === req.params.postId);
+  if (!post) return res.status(404).json({ error: 'Classroom post not found.' });
+
+  const comment = {
+    id: crypto.randomUUID(),
+    author: classroomAuthor(req.student),
+    content,
+    createdAt: new Date().toISOString(),
+    replies: [],
+  };
+  post.comments.push(comment);
+  writeClassroomPosts(posts);
+  res.status(201).json({ comment });
+});
+
+app.post('/api/classroom/posts/:postId/comments/:commentId/replies', requireRegisteredStudent, classroomLimiter, (req, res) => {
+  const content = String(req.body.content || '').trim();
+  if (!content || content.length > 1000) {
+    return res.status(400).json({ error: 'A reply must be between 1 and 1,000 characters.' });
+  }
+  const posts = readClassroomPosts();
+  const post = posts.find((item) => item.id === req.params.postId);
+  const comment = post && post.comments.find((item) => item.id === req.params.commentId);
+  if (!comment) return res.status(404).json({ error: 'Classroom comment not found.' });
+
+  const reply = {
+    id: crypto.randomUUID(),
+    author: classroomAuthor(req.student),
+    content,
+    createdAt: new Date().toISOString(),
+  };
+  comment.replies.push(reply);
+  writeClassroomPosts(posts);
+  res.status(201).json({ reply });
 });
 
 // ---- Static site (whitelisted so server code and data are never exposed) ----
