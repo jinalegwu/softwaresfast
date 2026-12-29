@@ -132,68 +132,22 @@
     <section class="intro" aria-labelledby="page-title">
       <div class="eyebrow">Institute portal</div>
       <h1 id="page-title">Student ID Verification</h1>
-      <p>Upload a National ID card or International Passport to verify your identity.</p>
+      <p>Student identity documents are reviewed by institute staff as part of the enrollment process.</p>
     </section>
 
     <section class="card" aria-labelledby="documentVerificationTitle">
       <h2 id="documentVerificationTitle">Student ID verification</h2>
-      <p class="card-description">Select your document type and upload a clear image for verification.</p>
-
-      <form id="idVerificationForm" novalidate>
-        <div class="verification-grid">
-          <div class="verification-tabs" role="tablist" aria-label="Identity document type">
-            <button type="button" class="verification-tab active" data-doc-type="national_id">National ID</button>
-            <button type="button" class="verification-tab" data-doc-type="passport">International Passport</button>
-          </div>
-
-          <div class="verification-upload">
-            <label for="studentIdUpload" style="margin-bottom:0; display:block; font-weight:700;">Upload ID document</label>
-            <input id="studentIdUpload" type="file" accept="image/*" capture="environment" required />
-            <div class="verification-help">Upload a clear image of your National Identity Card or International Passport for verification.</div>
-          </div>
-        </div>
-
-        <button class="primary" type="submit">Submit for verification</button>
-        <p id="status" class="status" role="status" aria-live="polite"></p>
-      </form>
-
+      <p class="card-description">ID images are accepted only with a complete student enrollment so staff can compare the document with the enrollment photo and profile. Uploading an ID here by itself does not verify a student or grant classroom access.</p>
       <div class="privacy-note">
-        <strong>Privacy:</strong> This demo keeps the uploaded document only in this browser session. A production system needs secure server-side storage, explicit consent, access control, and encryption.
+        <strong>What happens next:</strong> Submit your profile, face photo, and ID through enrollment. A configured reviewer will approve or reject the application. Only approved student accounts can enter the classroom.
       </div>
 
       <div class="links">
-        <a href="student-enrollment.html">Back to enrollment</a>
+        <a href="student-enrollment.html">Start student enrollment</a>
+        <a href="student-verification.html">Staff review portal</a>
         <a href="index.html">Main site</a>
       </div>
     </section>
   </main>
-
-  <script>
-    const verificationTabs = document.querySelectorAll('.verification-tab');
-    const form = document.getElementById('idVerificationForm');
-    const idUpload = document.getElementById('studentIdUpload');
-    const status = document.getElementById('status');
-
-    function setStatus(message, type = '') {
-      status.textContent = message;
-      status.className = `status ${type}`;
-    }
-
-    verificationTabs.forEach((tab) => {
-      tab.addEventListener('click', () => {
-        verificationTabs.forEach((item) => item.classList.remove('active'));
-        tab.classList.add('active');
-      });
-    });
-
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      if (!idUpload.value) {
-        setStatus('Please upload a valid National ID or International Passport image for verification.', 'error');
-        return;
-      }
-      setStatus('Document submitted for verification. Connect this form to a secure backend for production use.', 'success');
-    });
-  </script>
 </body>
 </html>

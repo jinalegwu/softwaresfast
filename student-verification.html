@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Review and approve Softwaresfast Institute student enrollments.">
+  <title>Enrollment Review | Softwaresfast Institute</title>
+  <style>
+    :root { --green:#123d2b; --deep:#0c2e20; --gold:#d4af37; --ink:#17251d; --muted:#637268; --paper:#fff; --canvas:#f3f7f3; --line:#dce7de; --danger:#a52c25; --success:#17643b; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; color:var(--ink); background:var(--canvas); font-family:"Segoe UI",Tahoma,Geneva,Verdana,sans-serif; }
+    button,textarea { font:inherit; }
+    .topbar { background:var(--deep); color:#fff; }
+    .topbar-inner,main { width:min(1050px,calc(100% - 2rem)); margin:0 auto; }
+    .topbar-inner { min-height:66px; display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+    .brand { color:var(--gold); font-weight:900; letter-spacing:.06em; text-decoration:none; }
+    .top-link { padding:.45rem .8rem; border:1px solid rgba(255,255,255,.25); border-radius:999px; color:#fff; text-decoration:none; }
+    .hero { padding:2.5rem 0 1.3rem; text-align:center; }
+    .hero h1 { margin:.3rem 0 .6rem; color:var(--deep); font-size:clamp(2rem,5vw,3rem); }
+    .hero p { margin:0 auto; max-width:680px; color:var(--muted); line-height:1.6; }
+    .status { min-height:1.5rem; margin:.5rem 0 1rem; color:var(--muted); text-align:center; }
+    .status.error { color:var(--danger); font-weight:700; }
+    .status.success { color:var(--success); font-weight:700; }
+    .queue { display:grid; gap:1rem; padding-bottom:3rem; }
+    .application { padding:clamp(1rem,3vw,1.5rem); background:var(--paper); border:1px solid var(--line); border-radius:16px; box-shadow:0 10px 24px rgba(12,46,32,.06); }
+    .application h2 { margin:0 0 .7rem; color:var(--green); }
+    .details { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.45rem 1rem; margin:0 0 1rem; }
+    .details div { overflow-wrap:anywhere; }
+    .details dt { color:var(--muted); font-size:.78rem; font-weight:700; }
+    .details dd { margin:.1rem 0 0; font-weight:650; }
+    .documents { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem; }
+    figure { min-width:0; margin:0; padding:.7rem; background:#f7faf7; border:1px solid var(--line); border-radius:12px; }
+    figcaption { margin-bottom:.45rem; color:var(--green); font-size:.85rem; font-weight:800; }
+    figure img { display:block; width:100%; height:230px; object-fit:contain; background:#e9efea; border-radius:7px; }
+    label { display:block; margin:1rem 0 .4rem; font-size:.88rem; font-weight:800; }
+    textarea { width:100%; min-height:64px; resize:vertical; padding:.7rem .8rem; border:1px solid #cbd9ce; border-radius:9px; }
+    textarea:focus { outline:3px solid rgba(26,92,58,.14); border-color:var(--green); }
+    .actions { display:flex; justify-content:flex-end; gap:.6rem; margin-top:.75rem; }
+    .actions button { padding:.7rem 1rem; border:0; border-radius:9px; color:#fff; font-weight:800; cursor:pointer; }
+    .approve { background:var(--green); }
+    .reject { background:var(--danger); }
+    button:disabled { opacity:.58; cursor:wait; }
+    .empty { padding:2rem 1rem; border:1px dashed #cbd9ce; border-radius:14px; color:var(--muted); text-align:center; background:#fff; }
+    @media (max-width:620px) { .topbar-inner { align-items:flex-start; flex-direction:column; padding:.8rem 0; } .details,.documents { grid-template-columns:1fr; } figure img { height:210px; } .actions button { flex:1; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="institute.html">SOFTWARESFAST INSTITUTE</a>
+      <a class="top-link" href="login.html?next=student-verification">Staff sign in</a>
+    </div>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>Student enrollment review</h1>
+      <p>Review submitted student details and identity images. Approval enables the student to create an account and access the classroom.</p>
+    </section>
+    <p class="status" id="status" role="status" aria-live="polite">Loading pending enrollments...</p>
+    <section class="queue" id="queue" aria-label="Pending student enrollments"></section>
+  </main>
+  <script>
+    const queue = document.getElementById('queue');
+    const statusEl = document.getElementById('status');
+
+    async function request(url, options = {}) {
+      let response;
+      try {
+        response = await fetch(url, {
+          credentials: 'same-origin',
+          ...options,
+          headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        });
+      } catch {
+        throw new Error('Enrollment services are unavailable. Please try again when the backend is online.');
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'The enrollment request failed.');
+      return data;
+    }
+
+    function text(tag, value) {
+      const node = document.createElement(tag);
+      node.textContent = value;
+      return node;
+    }
+
+    function addDetail(list, label, value) {
+      const item = document.createElement('div');
+      item.append(text('dt', label), text('dd', value));
+      list.append(item);
+    }
+
+    function createApplication(enrollment) {
+      const card = document.createElement('article');
+      card.className = 'application';
+      card.dataset.enrollmentId = enrollment.id;
+      card.append(text('h2', enrollment.name));
+      const details = document.createElement('dl');
+      details.className = 'details';
+      addDetail(details, 'Email', enrollment.email);
+      addDetail(details, 'Phone', enrollment.phone);
+      addDetail(details, 'Program', enrollment.program);
+      addDetail(details, 'Identity document', enrollment.idType === 'passport' ? 'International Passport' : 'National ID');
+      addDetail(details, 'Submitted', new Date(enrollment.submittedAt).toLocaleString());
+      card.append(details);
+
+      const documents = document.createElement('div');
+      documents.className = 'documents';
+      [
+        ['Enrollment photo', 'photo'],
+        [enrollment.idType === 'passport' ? 'International Passport' : 'National ID', 'id'],
+      ].forEach(([label, kind]) => {
+        const figure = document.createElement('figure');
+        figure.append(text('figcaption', label));
+        const image = document.createElement('img');
+        image.alt = `${label} submitted by ${enrollment.name}`;
+        image.loading = 'lazy';
+        image.src = `/api/enrollments/${encodeURIComponent(enrollment.id)}/documents/${kind}`;
+        figure.append(image);
+        documents.append(figure);
+      });
+      card.append(documents);
+
+      const noteLabel = document.createElement('label');
+      noteLabel.textContent = 'Review note (optional)';
+      const note = document.createElement('textarea');
+      note.maxLength = 500;
+      note.placeholder = 'Add a short reason or follow-up note...';
+      noteLabel.htmlFor = `note-${enrollment.id}`;
+      note.id = `note-${enrollment.id}`;
+      card.append(noteLabel, note);
+
+      const actions = document.createElement('div');
+      actions.className = 'actions';
+      [['rejected', 'Reject', 'reject'], ['approved', 'Approve enrollment', 'approve']].forEach(([decision, label, className]) => {
+        const button = text('button', label);
+        button.type = 'button';
+        button.className = className;
+        button.dataset.decision = decision;
+        actions.append(button);
+      });
+      card.append(actions);
+      return card;
+    }
+
+    async function loadQueue() {
+      try {
+        const data = await request('/api/enrollments/pending');
+        queue.replaceChildren();
+        if (!data.enrollments.length) {
+          const empty = text('div', 'There are no pending student enrollments.');
+          empty.className = 'empty';
+          queue.append(empty);
+          statusEl.textContent = 'Reviewer access verified.';
+          statusEl.className = 'status success';
+          return;
+        }
+        data.enrollments.forEach((enrollment) => queue.append(createApplication(enrollment)));
+        statusEl.textContent = `${data.enrollments.length} enrollment${data.enrollments.length === 1 ? '' : 's'} awaiting review.`;
+        statusEl.className = 'status success';
+      } catch (error) {
+        statusEl.textContent = `${error.message} Sign in with an account listed in VERIFIER_EMAILS.`;
+        statusEl.className = 'status error';
+      }
+    }
+
+    queue.addEventListener('click', async (event) => {
+      const button = event.target.closest('button[data-decision]');
+      if (!button) return;
+      if (button.dataset.decision === 'rejected' && !window.confirm('Reject this enrollment? The student will need to submit again.')) return;
+      const card = button.closest('.application');
+      const note = card.querySelector('textarea').value.trim();
+      const buttons = card.querySelectorAll('button');
+      buttons.forEach((item) => { item.disabled = true; });
+      try {
+        await request(`/api/enrollments/${encodeURIComponent(card.dataset.enrollmentId)}/review`, {
+          method: 'POST',
+          body: JSON.stringify({ status: button.dataset.decision, note }),
+        });
+        card.remove();
+        statusEl.textContent = button.dataset.decision === 'approved' ? 'Enrollment approved.' : 'Enrollment rejected.';
+        statusEl.className = 'status success';
+        if (!queue.querySelector('.application')) await loadQueue();
+      } catch (error) {
+        buttons.forEach((item) => { item.disabled = false; });
+        statusEl.textContent = error.message;
+        statusEl.className = 'status error';
+      }
+    });
+
+    loadQueue();
+  </script>
+</body>
+</html>

@@ -171,7 +171,7 @@
     <section class="intro" aria-labelledby="page-title">
       <div class="eyebrow">Institute portal</div>
       <h1 id="page-title">Student Enrollment</h1>
-      <p>Complete your student profile and set up a face verification photo for secure check-in.</p>
+      <p>Submit your student details, a face photo, and an identity document. A staff reviewer must approve your enrollment before you can create an account or enter the classroom.</p>
       <a class="login-link" href="login.html">Already enrolled? Student Login</a>
     </section>
 
@@ -219,14 +219,14 @@
           </div>
           <label class="checkbox-row" for="consent">
             <input id="consent" name="consent" type="checkbox" required>
-            <span>I consent to the use of my enrollment photo for institute identity verification and attendance check-in.</span>
+            <span>I consent to my enrollment photo and identity document being securely reviewed and stored for student verification and access.</span>
           </label>
           <button class="primary submit" type="submit">Continue to Face ID setup</button>
         </form>
       </section>
 
       <aside class="card face-card" aria-labelledby="face-title">
-        <h2 id="face-title">Face ID setup</h2>
+        <h2 id="face-title" tabindex="-1">Face ID setup</h2>
         <p class="card-description">Take a clear, well-lit photo facing the camera.</p>
         <div class="face-stage" id="faceStage">
           <div class="face-placeholder">
@@ -255,14 +255,14 @@
 
             <div class="verification-upload">
               <label for="studentIdUpload" style="margin-bottom:0; display:block; font-weight:700;">Upload ID document</label>
-              <input id="studentIdUpload" type="file" accept="image/*" capture="environment" />
-              <div class="verification-help">Upload a clear image of your National Identity Card or International Passport for verification.</div>
+              <input id="studentIdUpload" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" required />
+              <div class="verification-help">Upload a clear JPEG, PNG, or WebP image. Maximum file size: 5 MB.</div>
             </div>
           </div>
         </div>
 
         <div class="privacy-note">
-          <strong>Privacy:</strong> This demo keeps the captured photo only in this browser session. A production Face ID system needs secure server-side enrollment, explicit consent, access control, and data protection safeguards.
+          <strong>Privacy:</strong> Your photo and ID are encrypted in private server storage and can only be viewed by configured enrollment reviewers. Submit over HTTPS in production; the institute should apply a retention policy to rejected applications.
         </div>
         <div class="completion" id="completionMessage" role="status"></div>
       </aside>
@@ -286,6 +286,7 @@
     const verificationTabs = document.querySelectorAll('.verification-tab');
     let stream = null;
     let photoCaptured = false;
+    let selectedDocType = 'national_id';
 
     function setStatus(message, type = '') {
       status.textContent = message;
@@ -296,6 +297,7 @@
       tab.addEventListener('click', () => {
         verificationTabs.forEach((item) => item.classList.remove('active'));
         tab.classList.add('active');
+        selectedDocType = tab.dataset.docType;
       });
     });
 
@@ -336,8 +338,9 @@
         setStatus('The camera is still loading. Please try again in a moment.', 'error');
         return;
       }
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
       canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
       photoCaptured = true;
       stopCamera();
@@ -349,6 +352,32 @@
       setStatus('Enrollment photo captured. Review it, then submit your enrollment.', 'success');
     }
 
+    function fileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.addEventListener('load', () => resolve(reader.result));
+        reader.addEventListener('error', () => reject(new Error('The identity document could not be read. Please choose the image again.')));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function submitEnrollment(payload) {
+      let response;
+      try {
+        response = await fetch('/api/enrollments', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        throw new Error('Enrollment services are unavailable. Please try again when the institute backend is online.');
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Your enrollment could not be submitted. Please try again.');
+      return data;
+    }
+
     startButton.addEventListener('click', startCamera);
     captureButton.addEventListener('click', capturePhoto);
     retakeButton.addEventListener('click', () => {
@@ -358,7 +387,7 @@
       startCamera();
     });
 
-    form.addEventListener('submit', event => {
+    form.addEventListener('submit', async event => {
       event.preventDefault();
       completion.classList.remove('show');
       if (!form.checkValidity()) {
@@ -370,19 +399,51 @@
         progressProfile.classList.remove('active');
         progressFace.classList.add('active');
         setStatus('Please capture your enrollment photo before submitting.', 'error');
-        document.getElementById('faceTitle')?.focus();
+        document.getElementById('face-title')?.focus();
         return;
       }
-      if (!idUpload.value) {
-        setStatus('Please upload a valid National ID or International Passport image for verification.', 'error');
+      const idFile = idUpload.files[0];
+      if (!idFile) {
+        setStatus('Please upload a National ID or International Passport image for verification.', 'error');
         return;
       }
-      progressFace.classList.remove('active');
-      progressFace.classList.add('complete');
-      progressComplete.classList.add('active', 'complete');
-      completion.innerHTML = `<strong>Enrollment ready.</strong> Thank you, ${document.getElementById('firstName').value}. Your student details, photo, and ID verification have been validated in this demo.`;
-      completion.classList.add('show');
-      setStatus('Enrollment completed locally. Connect this form to a secure backend to save records.', 'success');
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(idFile.type)) {
+        setStatus('Choose a JPEG, PNG, or WebP identity document image.', 'error');
+        return;
+      }
+      if (idFile.size > 5 * 1024 * 1024) {
+        setStatus('The identity document must be no larger than 5 MB.', 'error');
+        return;
+      }
+      const submitButton = form.querySelector('button[type="submit"]');
+      submitButton.disabled = true;
+      setStatus('Submitting enrollment for staff review...');
+      try {
+        const enrollment = await submitEnrollment({
+          firstName: document.getElementById('firstName').value.trim(),
+          lastName: document.getElementById('lastName').value.trim(),
+          email: document.getElementById('email').value.trim(),
+          phone: document.getElementById('phone').value.trim(),
+          program: document.getElementById('program').value.trim(),
+          idType: selectedDocType,
+          consent: document.getElementById('consent').checked,
+          photo: canvas.toDataURL('image/jpeg', 0.75),
+          idDocument: await fileAsDataUrl(idFile),
+        });
+        progressFace.classList.remove('active');
+        progressFace.classList.add('complete');
+        progressComplete.classList.add('active', 'complete');
+        completion.replaceChildren();
+        const heading = document.createElement('strong');
+        heading.textContent = 'Enrollment submitted for review.';
+        completion.append(heading, document.createTextNode(` Thank you, ${enrollment.enrollment.name}. A staff reviewer must approve your details before you can create a student account.`));
+        completion.classList.add('show');
+        setStatus('Your enrollment and verification documents were submitted securely.', 'success');
+      } catch (error) {
+        setStatus(error.message, 'error');
+      } finally {
+        submitButton.disabled = false;
+      }
     });
 
     window.addEventListener('beforeunload', stopCamera);

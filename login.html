@@ -49,7 +49,6 @@
     .status.error { color: #b42318; font-weight: 700; }
     .links { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .6rem; margin-top: 1rem; font-size: .92rem; }
     .links a { color: var(--brown-700); font-weight: 700; }
-    .demo-note { margin-top: .9rem; font-size: .78rem; color: var(--muted); }
     .hidden { display: none; }
   </style>
 </head>
@@ -62,6 +61,7 @@
       <a href="student-enrollment.html">Enroll</a>
       <a href="attendance.html">Attendance</a>
       <a href="classroom.html">Classroom</a>
+      <a href="student-verification.html">Enrollment review</a>
     </div>
   </div>
 
@@ -87,6 +87,12 @@
             <input id="name" name="name" type="text" autocomplete="name" placeholder="Your full name" />
           </div>
 
+          <div class="field hidden" id="staffKeyField">
+            <label for="staffSetupToken">Institute staff setup key</label>
+            <input id="staffSetupToken" name="staffSetupToken" type="password" autocomplete="off" />
+            <p class="hint">Only configured lecturers and enrollment reviewers need this key.</p>
+          </div>
+
           <div class="field">
             <label for="email">Student email</label>
             <input id="email" name="email" type="email" autocomplete="email" placeholder="student@school.com" required />
@@ -103,8 +109,6 @@
 
           <button class="btn" type="submit" id="submitBtn">Sign in</button>
           <p id="status" class="status" role="status" aria-live="polite"></p>
-          <p id="demoNote" class="demo-note hidden">Demo mode: the secure server isn't reachable, so accounts are stored only in this browser.</p>
-
           <div class="links">
             <a href="student-enrollment.html">Enroll a student</a>
             <a href="attendance.html">Check in attendance</a>
@@ -117,9 +121,10 @@
   <script>
     const form = document.getElementById('authForm');
     const statusEl = document.getElementById('status');
-    const demoNote = document.getElementById('demoNote');
     const nameField = document.getElementById('nameField');
     const nameInput = document.getElementById('name');
+    const staffKeyField = document.getElementById('staffKeyField');
+    const staffSetupToken = document.getElementById('staffSetupToken');
     const emailInput = document.getElementById('email');
     const passwordInput = document.getElementById('password');
     const togglePassword = document.getElementById('togglePassword');
@@ -128,6 +133,7 @@
     const subtitle = document.getElementById('subtitle');
     const tabLogin = document.getElementById('tabLogin');
     const tabRegister = document.getElementById('tabRegister');
+    const requiresStaffSetup = ['classroom', 'student-verification'].includes(new URLSearchParams(window.location.search).get('next'));
     let mode = 'login';
 
     const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -143,11 +149,12 @@
       tabLogin.classList.toggle('active', !isRegister);
       tabRegister.classList.toggle('active', isRegister);
       nameField.classList.toggle('hidden', !isRegister);
+      staffKeyField.classList.toggle('hidden', !isRegister || !requiresStaffSetup);
       passwordHint.classList.toggle('hidden', !isRegister);
       submitBtn.textContent = isRegister ? 'Create account' : 'Sign in';
       passwordInput.autocomplete = isRegister ? 'new-password' : 'current-password';
       subtitle.textContent = isRegister
-        ? 'Create your student account to get started.'
+        ? (requiresStaffSetup ? 'Create a configured institute staff account.' : 'Create your account after staff approves your enrollment.')
         : 'Sign in with your student email and password.';
       if (!keepStatus) setStatus('');
     }
@@ -162,9 +169,6 @@
       togglePassword.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     });
 
-    // ---------- Server API (used when the Node backend is running) ----------
-    class BackendUnavailable extends Error {}
-
     async function api(url, body) {
       let res;
       try {
@@ -175,54 +179,20 @@
           body: JSON.stringify(body),
         });
       } catch {
-        throw new BackendUnavailable('Network error');
+        throw new Error('Student services are unavailable. Please try again when the institute backend is online.');
       }
       const type = res.headers.get('content-type') || '';
-      // Static hosts (e.g. GitHub Pages) answer /api/* with an HTML 404/405, not JSON.
-      if (!type.includes('application/json')) throw new BackendUnavailable('No API');
+      if (!type.includes('application/json')) {
+        throw new Error('Student services require the institute backend and are not available on a static-only site.');
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Something went wrong. Please try again.');
       return data;
     }
 
-    // ---------- Browser-only demo fallback ----------
-    const STORE_KEY = 'sf_demo_students';
-    const loadStudents = () => { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || []; } catch { return []; } };
-    const saveStudents = (list) => localStorage.setItem(STORE_KEY, JSON.stringify(list));
-
-    async function hashPassword(password, salt) {
-      const bytes = new TextEncoder().encode(`${salt}:${password}`);
-      const digest = await crypto.subtle.digest('SHA-256', bytes);
-      return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
-    }
-
-    async function localRegister({ name, email, password }) {
-      const students = loadStudents();
-      const key = email.toLowerCase();
-      if (students.some((s) => s.email === key)) throw new Error('An account with this email already exists.');
-      const salt = crypto.getRandomValues(new Uint32Array(4)).join('-');
-      students.push({ name, email: key, salt, hash: await hashPassword(password, salt) });
-      saveStudents(students);
-      return { student: { name, email: key } };
-    }
-
-    async function localLogin({ email, password }) {
-      const student = loadStudents().find((s) => s.email === email.toLowerCase());
-      if (!student || (await hashPassword(password, student.salt)) !== student.hash) {
-        throw new Error('Invalid email or password.');
-      }
-      return { student: { name: student.name, email: student.email } };
-    }
-
     async function run(kind, payload) {
       const url = kind === 'register' ? '/api/auth/register' : '/api/auth/login';
-      try {
-        return await api(url, payload);
-      } catch (err) {
-        if (!(err instanceof BackendUnavailable)) throw err;
-        demoNote.classList.remove('hidden');
-        return kind === 'register' ? localRegister(payload) : localLogin(payload);
-      }
+      return api(url, payload);
     }
 
     form.addEventListener('submit', async (event) => {
@@ -242,18 +212,20 @@
       setStatus(mode === 'register' ? 'Creating your account…' : 'Signing in…');
       try {
         if (mode === 'register') {
-          await run('register', { name, email, password });
+          await run('register', { name, email, password, staffSetupToken: staffSetupToken.value.trim() });
           passwordInput.value = '';
           nameInput.value = '';
+          staffSetupToken.value = '';
           setMode('login', true);
-          setStatus('Account created successfully. You can now sign in.', 'success');
+          setStatus('Account created successfully. Sign in to continue.', 'success');
           submitBtn.disabled = false;
           passwordInput.focus();
         } else {
           const data = await run('login', { email, password });
           setStatus(`Welcome, ${data.student.name}! Redirecting…`, 'success');
           const next = new URLSearchParams(window.location.search).get('next');
-          setTimeout(() => { window.location.href = next === 'classroom' ? 'classroom.html' : 'attendance.html'; }, 900);
+          const target = ['classroom', 'student-verification'].includes(next) ? `${next}.html` : 'attendance.html';
+          setTimeout(() => { window.location.href = target; }, 900);
         }
       } catch (err) {
         setStatus(err.message || 'Something went wrong. Please try again.', 'error');
