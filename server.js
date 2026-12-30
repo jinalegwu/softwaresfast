@@ -173,7 +173,16 @@ function requireAuth(req, res, next) {
   }
 }
 
-const publicStudent = (s) => ({ id: s.id, name: s.name, email: s.email });
+const publicStudent = (s) => ({
+  id: s.id,
+  name: s.name,
+  email: s.email,
+  ...(s.phone ? { phone: s.phone } : {}),
+  ...(s.program ? { program: s.program } : {}),
+  ...(s.enrollmentId ? { enrollmentId: s.enrollmentId } : {}),
+  ...(s.enrolledAt ? { enrolledAt: s.enrolledAt } : {}),
+  createdAt: s.createdAt,
+});
 function requireRegisteredStudent(req, res, next) {
   requireAuth(req, res, () => {
     const student = readStudents().find((s) => s.id === req.user.sub);
@@ -392,6 +401,7 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     return res.status(409).json({ error: 'An account with this email already exists.' });
   }
   let enrollmentRecords;
+  let enrollmentProfile = null;
   if (enrollmentToConsume) {
     enrollmentRecords = readEnrollments();
     const enrollment = enrollmentRecords.find((item) => item.id === enrollmentToConsume.id);
@@ -401,11 +411,23 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
     }
     enrollment.passcodeStatus = 'used';
     enrollment.passcodeUsedAt = new Date().toISOString();
+    enrollmentProfile = {
+      id: enrollment.id,
+      phone: enrollment.phone,
+      program: enrollment.program,
+      submittedAt: enrollment.submittedAt,
+    };
   }
   const student = {
     id: crypto.randomUUID(),
     name,
     email,
+    ...(enrollmentProfile ? {
+      phone: enrollmentProfile.phone,
+      program: enrollmentProfile.program,
+      enrollmentId: enrollmentProfile.id,
+      enrolledAt: enrollmentProfile.submittedAt,
+    } : {}),
     passwordHash,
     createdAt: new Date().toISOString(),
   };

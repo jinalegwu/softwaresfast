@@ -223,7 +223,7 @@
       setStatus(mode === 'register' ? 'Creating your account…' : 'Signing in…');
       try {
         if (mode === 'register') {
-          await run('register', {
+          const data = await run('register', {
             name,
             email,
             password,
@@ -235,7 +235,11 @@
           staffSetupToken.value = '';
           approvalCode.value = '';
           setMode('login', true);
-          setStatus('Account created successfully. Sign in to continue.', 'success');
+          const profileDetails = [
+            data.student.program && `Program: ${data.student.program}`,
+            data.student.phone && `Phone: ${data.student.phone}`,
+          ].filter(Boolean).join(', ');
+          setStatus(`Account created for ${data.student.name} (${data.student.email}).${profileDetails ? ` ${profileDetails}.` : ''} Sign in to continue.`, 'success');
           submitBtn.disabled = false;
           passwordInput.focus();
         } else {

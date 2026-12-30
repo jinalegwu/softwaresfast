@@ -24,17 +24,17 @@ npm start
 | GET | `/api/enrollments/pending` | – | List pending submissions (configured reviewers only) |
 | GET | `/api/enrollments/:id/documents/:kind` | – | Read a submission image (configured reviewers only) |
 | POST | `/api/enrollments/:id/review` | `{ status: "approved" \| "rejected", note? }` | Approve or reject an enrollment (configured reviewers only) |
-| POST | `/api/auth/register` | `{ name, email, password, approvalCode }` | Create a student account after enrollment and code approval |
+| POST | `/api/auth/register` | `{ name, email, password, approvalCode }` | Create an account and return its safe student record, including enrollment phone and program |
 | POST | `/api/auth/login` | `{ email, password }` | Sign in |
 | POST | `/api/auth/logout` | – | Clear the session |
-| GET | `/api/auth/me` | – | Current signed-in student |
+| GET | `/api/auth/me` | – | Return the signed-in student's safe record |
 | GET | `/api/classroom/access` | – | Verify an approved student or configured lecturer and return its classroom role |
 | GET | `/api/classroom/posts` | – | Read classroom posts, comments, and replies |
 | POST | `/api/classroom/posts` | `{ content }` | Create a classroom post |
 | POST | `/api/classroom/posts/:postId/comments` | `{ content }` | Comment on a post |
 | POST | `/api/classroom/posts/:postId/comments/:commentId/replies` | `{ content }` | Reply to a comment |
 
-Students complete the three steps: submit enrollment details and a face photo, automatically generate a one-time approval passcode, then show that passcode to staff and wait for approval. The student must save the generated code; only its hash is stored, and it is shown once on the enrollment confirmation screen. After staff approval, the student enters their email and code during account registration; the code is consumed once and expires after 24 hours. Expired, unused codes can be regenerated, but staff must approve the replacement. Classroom routes still enforce the approved enrollment on every request.
+Students complete the three steps: submit enrollment details and a face photo, automatically generate a one-time approval passcode, then show that passcode to staff and wait for approval. The student must save the generated code; only its hash is stored, and it is shown once on the enrollment confirmation screen. After staff approval, the student enters their email and code during account registration; the code is consumed once and expires after 24 hours. Registration returns a safe student record with the enrollment's phone and program, and the same record is available later from `GET /api/auth/me`. Expired, unused codes can be regenerated, but staff must approve the replacement. Classroom routes still enforce the approved enrollment on every request.
 
 Reviewers must have a registered account whose email is listed in `VERIFIER_EMAILS`; the review UI is `student-verification.html`. The staff approval button stays disabled until the enrollment has a generated passcode. Rejected students may submit a new application. Lecturer accounts listed in `LECTURER_EMAILS` can register as staff and access the classroom without student enrollment approval. Creating an account for any configured reviewer or lecturer also requires `STAFF_SETUP_TOKEN`; share that token only with trusted staff, and rotate or remove it after staff accounts are provisioned.
 
