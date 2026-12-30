@@ -19,7 +19,7 @@ npm start
 
 | Method | Route | Body | Description |
 | --- | --- | --- | --- |
-| POST | `/api/enrollments` | Student details, consent, face photo, and ID image | Submit an enrollment for manual staff review |
+| POST | `/api/enrollments` | Student details, consent, and face photo | Submit an enrollment for manual staff review |
 | POST | `/api/enrollments/:id/passcode` | – | Generate a one-time 24-character approval passcode (returned only once; expires in 24 hours) |
 | GET | `/api/enrollments/pending` | – | List pending submissions (configured reviewers only) |
 | GET | `/api/enrollments/:id/documents/:kind` | – | Read a submission image (configured reviewers only) |
@@ -34,11 +34,11 @@ npm start
 | POST | `/api/classroom/posts/:postId/comments` | `{ content }` | Comment on a post |
 | POST | `/api/classroom/posts/:postId/comments/:commentId/replies` | `{ content }` | Reply to a comment |
 
-Students complete the three steps: submit enrollment details and ID/face images, generate a one-time approval passcode, then wait for staff to approve both enrollment and passcode. The applicant must save the generated code; only its hash is stored, and it is not shown again. After approval, the student enters their email and code during account registration; the code is consumed once and expires after 24 hours. Expired, unused codes can be regenerated, but staff must approve the replacement. Classroom routes still enforce the approved enrollment on every request.
+Students complete the three steps: submit enrollment details and a face photo, automatically generate a one-time approval passcode, then show that passcode to staff and wait for approval. The student must save the generated code; only its hash is stored, and it is shown once on the enrollment confirmation screen. After staff approval, the student enters their email and code during account registration; the code is consumed once and expires after 24 hours. Expired, unused codes can be regenerated, but staff must approve the replacement. Classroom routes still enforce the approved enrollment on every request.
 
-Reviewers must have a registered account whose email is listed in `VERIFIER_EMAILS`; the review UI is `student-verification.html`. The staff approval button stays disabled until the student requests a passcode. Rejected students may submit a new application. Lecturer accounts listed in `LECTURER_EMAILS` can register as staff and access the classroom without student enrollment approval. Creating an account for any configured reviewer or lecturer also requires `STAFF_SETUP_TOKEN`; share that token only with trusted staff, and rotate or remove it after staff accounts are provisioned.
+Reviewers must have a registered account whose email is listed in `VERIFIER_EMAILS`; the review UI is `student-verification.html`. The staff approval button stays disabled until the enrollment has a generated passcode. Rejected students may submit a new application. Lecturer accounts listed in `LECTURER_EMAILS` can register as staff and access the classroom without student enrollment approval. Creating an account for any configured reviewer or lecturer also requires `STAFF_SETUP_TOKEN`; share that token only with trusted staff, and rotate or remove it after staff accounts are provisioned.
 
-Enrollment images are encrypted at rest with AES-256-GCM and are only returned through reviewer-authenticated endpoints. Use HTTPS in production and define a retention policy for approved applications and their documents. Existing student accounts must have an approved enrollment record before they can use the Classroom.
+Enrollment photos are encrypted at rest with AES-256-GCM and are only returned through reviewer-authenticated endpoints. An ID image may be submitted by legacy/API clients, but it is not required for enrollment. Use HTTPS in production and define a retention policy for approved applications and their documents. Existing student accounts must have an approved enrollment record before they can use the Classroom.
 
 ## Security measures
 

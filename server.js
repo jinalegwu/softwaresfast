@@ -277,14 +277,14 @@ app.post('/api/enrollments', enrollmentLimiter, (req, res) => {
   if (!['Diploma in Computer Science', 'Diploma in Software Engineering', 'Diploma in SEO', 'Diploma in Care-Giving', 'Degree in Health Sciences'].includes(program)) {
     return res.status(400).json({ error: 'Select a valid institute program.' });
   }
-  if (!['national_id', 'passport'].includes(idType)) return res.status(400).json({ error: 'Select a valid identity document type.' });
-  if (req.body.consent !== true) return res.status(400).json({ error: 'Consent is required to submit enrollment documents.' });
+  if (req.body.idDocument && !['national_id', 'passport'].includes(idType)) return res.status(400).json({ error: 'Select a valid identity document type.' });
+  if (req.body.consent !== true) return res.status(400).json({ error: 'Consent is required to submit enrollment information.' });
 
   let photo;
-  let idDocument;
+  let idDocument = null;
   try {
     photo = parseImageDataUrl(req.body.photo, 'Enrollment photo', 2 * 1024 * 1024);
-    idDocument = parseImageDataUrl(req.body.idDocument, 'Identity document', 5 * 1024 * 1024);
+    if (req.body.idDocument) idDocument = parseImageDataUrl(req.body.idDocument, 'Identity document', 5 * 1024 * 1024);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
@@ -300,17 +300,22 @@ app.post('/api/enrollments', enrollmentLimiter, (req, res) => {
   }
 
   const id = existing ? existing.id : crypto.randomUUID();
-  const documents = {
-    photo: saveEnrollmentDocument(id, 'photo', photo),
-    id: saveEnrollmentDocument(id, 'id', idDocument),
-  };
+  const documents = { photo: saveEnrollmentDocument(id, 'photo', photo) };
+  if (idDocument) {
+    documents.id = saveEnrollmentDocument(id, 'id', idDocument);
+  } else {
+    for (const extension of ['jpg', 'png', 'webp']) {
+      const staleIdDocument = path.join(DOCUMENTS_DIR, `${id}-id.${extension}`);
+      if (fs.existsSync(staleIdDocument)) fs.unlinkSync(staleIdDocument);
+    }
+  }
   const enrollment = {
     id,
     name,
     email,
     phone,
     program,
-    idType,
+    ...(idDocument ? { idType } : {}),
     consent: true,
     status: 'pending',
     submittedAt: new Date().toISOString(),
