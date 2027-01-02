@@ -113,7 +113,7 @@
     <section class="hero" aria-labelledby="page-title">
       <div class="eyebrow">Learn together</div>
       <h1 id="page-title">Classroom</h1>
-      <p>A shared space for lecturers and students to post announcements, ask questions, and keep the conversation going with comments and replies.</p>
+      <p>A shared space for lecturers to post announcements and students to keep the conversation going with comments and replies.</p>
     </section>
 
     <section class="access-card" aria-labelledby="access-title">
@@ -130,7 +130,7 @@
         <h2>Class conversation</h2>
         <div class="member-label" id="memberLabel"></div>
       </div>
-      <form class="composer" id="postForm">
+      <form class="composer" id="postForm" hidden>
         <label for="postContent">Share a message with the class</label>
         <textarea id="postContent" maxlength="2000" placeholder="Post an announcement, question, or class update..." required></textarea>
         <div class="composer-footer">
@@ -139,7 +139,7 @@
         </div>
       </form>
       <div class="feed" id="feed" aria-live="polite"></div>
-      <p class="footer-note">Classroom access is checked by the server. Lecturer labels are assigned to registered accounts configured by the institute.</p>
+      <p class="footer-note">Classroom access is checked by the server. Only configured lecturers can publish posts; approved students can comment and reply.</p>
     </section>
   </main>
 
@@ -254,13 +254,16 @@
         const data = await request('/api/classroom/access');
         verified = true;
         classroom.classList.add('visible');
+        postForm.hidden = data.role !== 'Lecturer';
         const mark = element('span', 'verified-mark', '✓');
         mark.setAttribute('aria-hidden', 'true');
-        const badge = element('span', 'verified', 'Approved student');
+        const badge = element('span', 'verified', data.role === 'Lecturer' ? 'Lecturer' : 'Approved student');
         badge.prepend(mark);
         memberLabel.replaceChildren(document.createTextNode(`${data.student.name} · ${data.role}`), document.createElement('br'), badge);
         accessStatus.className = 'access-status success';
-        accessStatus.textContent = 'Student enrollment verified. Welcome to the classroom.';
+        accessStatus.textContent = data.role === 'Lecturer'
+          ? 'Lecturer access verified. Welcome to the classroom.'
+          : 'Student enrollment verified. Welcome to the classroom.';
         verifyButton.textContent = 'Access verified';
         await loadPosts();
       } catch (error) {

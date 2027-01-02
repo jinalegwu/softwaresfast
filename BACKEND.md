@@ -1,19 +1,32 @@
-# Backend & Student Authentication
+# Backend, Firebase Authentication & Classroom Firestore
 
-The site now ships with a small Node/Express backend that authenticates students by **email + password**.
+The site uses Firebase Authentication for email/password sign-in, Node/Express for enrollment approval and authorization, and Cloud Firestore for classroom posts, comments, and replies. The browser never receives Firebase service-account credentials; Firebase ID tokens are verified by the Node backend before it issues the site's HTTP-only session cookie.
 
 ## Run locally
 
 ```bash
 npm install
-cp .env.example .env   # configure the reviewer email, JWT secret, staff setup token, and encryption key
+cp .env.example .env   # configure the Firebase project and protected backend secrets
 npm start
 # open http://localhost:3000/login.html
 ```
 
-> Enrollment, login, reviewer approval, and Classroom access all require this Node backend; browser-only or static-hosted checks are not used for authentication.
+> Enrollment, login, reviewer approval, and Classroom access all require this Node backend; browser-only or static-hosted hosting is not sufficient.
 > For production, set `VERIFIER_EMAILS`, a strong `STAFF_SETUP_TOKEN`, and a unique `ENROLLMENT_ENCRYPTION_KEY` as secure environment variables. Generate the encryption key with the command in `.env.example`.
 > To bootstrap a reviewer, add their email to `VERIFIER_EMAILS`, create the account at `login.html?next=student-verification` with the setup token, then rotate/remove the token.
+
+## Firebase setup
+
+1. Create a Firebase project, enable **Authentication → Email/Password**, and enable email verification.
+2. Register a Firebase Web App and copy its public config values into `firebase-config.js`. These web config values are public; do not put a service-account key in this file.
+3. Add the production website domain and any local development hostname under **Authentication → Settings → Authorized domains**.
+4. Create a Cloud Firestore database and deploy the repository's `firestore.rules`. These rules deny direct client access because application reads and writes go through the Node backend.
+5. Create a Firebase service account for the backend. Set `FIREBASE_PROJECT_ID` and either `FIREBASE_SERVICE_ACCOUNT_JSON` (complete JSON held as a protected hosting secret) or `GOOGLE_APPLICATION_CREDENTIALS` (a protected path to the service-account file). Never commit service-account credentials.
+6. Deploy the Node backend with the environment variables in `.env.example`. Enrollment and reviewer data stays in the backend's `DATA_DIR`; only classroom activity moves to Firestore.
+
+The first classroom feed request imports existing `data/classroom.json` posts, comments, and replies into Firestore once, using stable document IDs and a migration marker. Keep a backup of that file until you have checked the feed after deployment.
+
+Students with existing backend accounts can create a Firebase account using the same email, verify that email, and then sign in; the backend links the verified Firebase identity to the existing student record. New students still need staff-approved enrollment and their one-time approval passcode to register.
 
 ## API
 
@@ -24,8 +37,8 @@ npm start
 | GET | `/api/enrollments/pending` | – | List pending submissions (configured reviewers only) |
 | GET | `/api/enrollments/:id/documents/:kind` | – | Read a submission image (configured reviewers only) |
 | POST | `/api/enrollments/:id/review` | `{ status: "approved" \| "rejected", note? }` | Approve or reject an enrollment (configured reviewers only) |
-| POST | `/api/auth/register` | `{ name, email, password, approvalCode }` | Create an account and return its safe student record, including enrollment phone and program |
-| POST | `/api/auth/login` | `{ email, password }` | Sign in |
+| POST | `/api/auth/register` | Firebase bearer token, `{ name, approvalCode, staffSetupToken }` | Link a Firebase account to an approved enrollment or existing account |
+| POST | `/api/auth/login` | Verified Firebase bearer token | Sign in and issue the HTTP-only site session |
 | POST | `/api/auth/logout` | – | Clear the session |
 | GET | `/api/auth/me` | – | Return the signed-in student's safe record |
 | GET | `/api/classroom/access` | – | Verify an approved student or configured lecturer and return its classroom role |
@@ -42,18 +55,18 @@ Enrollment photos are encrypted at rest with AES-256-GCM and are only returned t
 
 ## Security measures
 
-- Passwords hashed with **bcrypt** (cost 12); never stored or returned in plain text
+- Passwords are handled by Firebase Authentication and never stored by the application backend
+- Firebase ID tokens are verified server-side; unverified email addresses cannot sign in
 - Session in a signed **JWT** inside an `HttpOnly`, `SameSite=Strict` cookie (`Secure` in production)
-- Generic "Invalid email or password" error and constant-time-style check to avoid account enumeration
 - **Rate limiting** on auth routes, **helmet** security headers, request size limit
 - Static serving is whitelisted so `server.js`, `.env`, and `data/` are never exposed
-- Classroom reads and writes require an existing registered account session; write endpoints are rate limited and validate message length
+- Classroom reads and writes require an existing registered account session and approved enrollment; write endpoints are rate limited and validate message length
+- Firestore client rules deny direct access; application access is mediated by the backend and its private service account
 - Enrollment images are size/type checked, encrypted at rest, and only served to configured reviewers; enrollment and review submissions are rate limited
 
 ## Before production
 
 - Replace the JSON file store (`data/students.json`) with a real database (PostgreSQL, MongoDB, etc.)
 - Set `NODE_ENV=production` and a strong `JWT_SECRET`, and serve over HTTPS
-- Consider email verification and password reset
-- Replace the classroom JSON file store (`data/classroom.json`) with the production database
+- Configure Firebase password reset and email verification templates
 - Replace JSON enrollment storage and local encrypted files with a managed database and private object storage before scaling

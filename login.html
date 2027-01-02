@@ -96,7 +96,7 @@
           <div class="field hidden" id="approvalCodeField">
             <label for="approvalCode">Staff-approved enrollment passcode</label>
             <input id="approvalCode" name="approvalCode" type="text" autocomplete="one-time-code" placeholder="Enter the code from your enrollment submission" />
-            <p class="hint">Enrollment staff must approve your code before you can create your student account.</p>
+            <p class="hint">Required for a new student account. Existing student accounts can link with a verified email.</p>
           </div>
 
           <div class="field">
@@ -124,7 +124,24 @@
     </div>
   </main>
 
-  <script>
+  <script src="firebase-config.js"></script>
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
+    import {
+      createUserWithEmailAndPassword,
+      getAuth,
+      reload,
+      sendEmailVerification,
+      signInWithEmailAndPassword,
+      signOut,
+    } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+
+    const firebaseConfig = window.FIREBASE_CONFIG;
+    const firebaseConfigured = Boolean(firebaseConfig &&
+      firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith('REPLACE_') &&
+      firebaseConfig.projectId && firebaseConfig.projectId !== 'YOUR_PROJECT_ID' &&
+      firebaseConfig.appId && !firebaseConfig.appId.startsWith('REPLACE_'));
+    const auth = firebaseConfigured ? getAuth(initializeApp(firebaseConfig)) : null;
     const form = document.getElementById('authForm');
     const statusEl = document.getElementById('status');
     const nameField = document.getElementById('nameField');
@@ -151,6 +168,11 @@
       statusEl.className = `status ${type}`;
     }
 
+    if (!firebaseConfigured) {
+      submitBtn.disabled = true;
+      setStatus('Firebase is not configured yet. Add your Firebase web app values to firebase-config.js.', 'error');
+    }
+
     function setMode(next, keepStatus = false) {
       mode = next;
       const isRegister = mode === 'register';
@@ -159,14 +181,16 @@
       nameField.classList.toggle('hidden', !isRegister);
       staffKeyField.classList.toggle('hidden', !isRegister || !requiresStaffSetup);
       approvalCodeField.classList.toggle('hidden', !isRegister || requiresStaffSetup);
-      approvalCode.required = isRegister && !requiresStaffSetup;
+      approvalCode.required = false;
       passwordHint.classList.toggle('hidden', !isRegister);
       submitBtn.textContent = isRegister ? 'Create account' : 'Sign in';
       passwordInput.autocomplete = isRegister ? 'new-password' : 'current-password';
       subtitle.textContent = isRegister
         ? (requiresStaffSetup ? 'Create a configured institute staff account.' : 'Create your account after staff approves your enrollment.')
         : 'Sign in with your student email and password.';
-      if (!keepStatus) setStatus('');
+      if (!keepStatus) {
+        setStatus(firebaseConfigured ? '' : 'Firebase is not configured yet. Add your Firebase web app values to firebase-config.js.', firebaseConfigured ? '' : 'error');
+      }
     }
 
     tabLogin.addEventListener('click', () => setMode('login'));
@@ -179,12 +203,15 @@
       togglePassword.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
     });
 
-    async function api(url, body) {
+    async function api(url, body, idToken) {
       let res;
       try {
         res = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
           credentials: 'same-origin',
           body: JSON.stringify(body),
         });
@@ -200,9 +227,66 @@
       return data;
     }
 
-    async function run(kind, payload) {
-      const url = kind === 'register' ? '/api/auth/register' : '/api/auth/login';
-      return api(url, payload);
+    async function registerAccount(email, password, name) {
+      if (!auth) throw new Error('Firebase is not configured. Contact the site administrator.');
+      try {
+        let credential;
+        let newlyCreated = false;
+        try {
+          credential = await createUserWithEmailAndPassword(auth, email, password);
+          newlyCreated = true;
+        } catch (error) {
+          if (error.code !== 'auth/email-already-in-use') throw error;
+          credential = await signInWithEmailAndPassword(auth, email, password);
+          await reload(credential.user);
+          if (!credential.user.emailVerified) {
+            await sendEmailVerification(credential.user);
+            throw new Error('This Firebase account exists but is not verified. We sent another verification link; verify it, then create the account again.');
+          }
+        }
+
+        if (newlyCreated) await sendEmailVerification(credential.user);
+        const idToken = await credential.user.getIdToken(true);
+        const data = await api('/api/auth/register', {
+          name,
+          approvalCode: approvalCode.value.trim(),
+          staffSetupToken: staffSetupToken.value.trim(),
+        }, idToken);
+        await signOut(auth);
+        return data;
+      } catch (error) {
+        if (auth.currentUser) await signOut(auth);
+        throw error;
+      }
+    }
+
+    async function signIn(email, password) {
+      if (!auth) throw new Error('Firebase is not configured. Contact the site administrator.');
+      const credential = await signInWithEmailAndPassword(auth, email, password);
+      await reload(credential.user);
+      if (!credential.user.emailVerified) {
+        await sendEmailVerification(credential.user);
+        await signOut(auth);
+        throw new Error('Verify your email address before signing in. We sent a verification link.');
+      }
+      try {
+        return await api('/api/auth/login', {}, await credential.user.getIdToken(true));
+      } catch (error) {
+        await signOut(auth);
+        throw error;
+      }
+    }
+
+    function authErrorMessage(error) {
+      const messages = {
+        'auth/invalid-email': 'Enter a valid email address.',
+        'auth/invalid-credential': 'Invalid email or password.',
+        'auth/user-disabled': 'This account has been disabled. Contact the institute.',
+        'auth/weak-password': 'Choose a stronger password with at least 8 characters.',
+        'auth/too-many-requests': 'Too many attempts. Please wait and try again.',
+        'auth/network-request-failed': 'Firebase could not be reached. Check your connection and try again.',
+      };
+      return messages[error.code] || error.message || 'Something went wrong. Please try again.';
     }
 
     form.addEventListener('submit', async (event) => {
@@ -216,20 +300,14 @@
       if (mode === 'register') {
         if (!name) return setStatus('Please enter your full name.', 'error');
         if (password.length < 8) return setStatus('Password must be at least 8 characters.', 'error');
-        if (!requiresStaffSetup && !approvalCode.value.trim()) return setStatus('Enter the passcode generated for your enrollment.', 'error');
       }
 
       submitBtn.disabled = true;
       setStatus(mode === 'register' ? 'Creating your account…' : 'Signing in…');
       try {
         if (mode === 'register') {
-          const data = await run('register', {
-            name,
-            email,
-            password,
-            staffSetupToken: staffSetupToken.value.trim(),
-            approvalCode: approvalCode.value.trim(),
-          });
+          const data = await registerAccount(email, password, name);
+          const linkedLegacyAccount = data.linkedLegacyAccount === true;
           passwordInput.value = '';
           nameInput.value = '';
           staffSetupToken.value = '';
@@ -239,18 +317,21 @@
             data.student.program && `Program: ${data.student.program}`,
             data.student.phone && `Phone: ${data.student.phone}`,
           ].filter(Boolean).join(', ');
-          setStatus(`Account created for ${data.student.name} (${data.student.email}).${profileDetails ? ` ${profileDetails}.` : ''} Sign in to continue.`, 'success');
+          const nextStep = linkedLegacyAccount
+            ? 'Your existing account is linked. Sign in to continue.'
+            : 'Verify your email using the link we sent, then sign in.';
+          setStatus(`${linkedLegacyAccount ? 'Account linked' : 'Account created'} for ${data.student.name} (${data.student.email}).${profileDetails ? ` ${profileDetails}.` : ''} ${nextStep}`, 'success');
           submitBtn.disabled = false;
           passwordInput.focus();
         } else {
-          const data = await run('login', { email, password });
+          const data = await signIn(email, password);
           setStatus(`Welcome, ${data.student.name}! Redirecting…`, 'success');
           const next = new URLSearchParams(window.location.search).get('next');
           const target = ['classroom', 'student-verification'].includes(next) ? `${next}.html` : 'attendance.html';
           setTimeout(() => { window.location.href = target; }, 900);
         }
       } catch (err) {
-        setStatus(err.message || 'Something went wrong. Please try again.', 'error');
+        setStatus(authErrorMessage(err), 'error');
         submitBtn.disabled = false;
       }
     });

@@ -6,8 +6,10 @@ const express = require('express');
 const helmet = require('helmet');
 const cookieParser = require('cookie-parser');
 const rateLimit = require('express-rate-limit');
-const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { applicationDefault, cert, initializeApp, getApps } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
+const { getFirestore } = require('firebase-admin/firestore');
 
 const PORT = process.env.PORT || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -20,6 +22,7 @@ if (IS_PROD && !process.env.JWT_SECRET) {
 const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(48).toString('hex');
 const COOKIE_NAME = 'sf_session';
 const SESSION_HOURS = 8;
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || '';
 
 // ---- Simple JSON file store (swap for a real database in production) ----
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -40,14 +43,8 @@ function readStudents() {
 function writeStudents(students) {
   fs.writeFileSync(DB_FILE, JSON.stringify(students, null, 2));
 }
-function findByEmail(email) {
-  return readStudents().find((s) => s.email === email);
-}
 function readClassroomPosts() {
   return JSON.parse(fs.readFileSync(CLASSROOM_FILE, 'utf8'));
-}
-function writeClassroomPosts(posts) {
-  fs.writeFileSync(CLASSROOM_FILE, JSON.stringify(posts, null, 2));
 }
 function readEnrollments() {
   return JSON.parse(fs.readFileSync(ENROLLMENTS_FILE, 'utf8'));
@@ -66,7 +63,6 @@ function hasCurrentPasscode(enrollment) {
 // ---- Helpers ----
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const normalizeEmail = (v) => String(v || '').trim().toLowerCase();
-const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 12);
 const lecturerEmails = new Set(
   (process.env.LECTURER_EMAILS || '')
     .split(',')
@@ -173,6 +169,131 @@ function requireAuth(req, res, next) {
   }
 }
 
+function getFirebaseServices() {
+  if (!FIREBASE_PROJECT_ID) {
+    throw new Error('FIREBASE_PROJECT_ID must be configured before Firebase services can be used.');
+  }
+  let app = getApps().find((item) => item.name === 'softwaresfast');
+  if (!app) {
+    const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    let credential;
+    if (serviceAccount) {
+      try {
+        credential = cert(JSON.parse(serviceAccount));
+      } catch {
+        throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON must contain valid service-account JSON.');
+      }
+    } else {
+      credential = applicationDefault();
+    }
+    app = initializeApp({ credential, projectId: FIREBASE_PROJECT_ID }, 'softwaresfast');
+  }
+  return { auth: getAuth(app), firestore: getFirestore(app) };
+}
+
+async function verifyFirebaseToken(req) {
+  const authorization = req.get('authorization') || '';
+  const match = /^Bearer\s+(.+)$/i.exec(authorization);
+  if (!match) {
+    const error = new Error('Sign in with Firebase before continuing.');
+    error.status = 401;
+    throw error;
+  }
+  const { auth } = getFirebaseServices();
+  try {
+    const decoded = await auth.verifyIdToken(match[1]);
+    if (!decoded.uid || !decoded.email) throw new Error('Firebase account is missing its email.');
+    return decoded;
+  } catch (cause) {
+    const error = new Error('Your Firebase sign-in is invalid or expired. Please sign in again.');
+    error.status = 401;
+    error.cause = cause;
+    throw error;
+  }
+}
+
+function legacyDocId(value, fallback) {
+  const id = String(value || '');
+  return /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : fallback;
+}
+
+async function migrateLegacyClassroomPosts(firestore) {
+  const marker = firestore.collection('_system').doc('legacyClassroomMigrationV1');
+  if ((await marker.get()).exists) return;
+
+  const posts = readClassroomPosts();
+  let batch = firestore.batch();
+  let writes = 0;
+  const flush = async () => {
+    if (writes === 0) return;
+    await batch.commit();
+    batch = firestore.batch();
+    writes = 0;
+  };
+  const queue = async (reference, data) => {
+    if (writes >= 450) await flush();
+    batch.set(reference, data);
+    writes += 1;
+  };
+
+  for (const [postIndex, post] of posts.entries()) {
+    const postId = legacyDocId(post.id, `legacy-post-${postIndex + 1}`);
+    const postRef = firestore.collection('classroomPosts').doc(postId);
+    await queue(postRef, {
+      author: post.author || { name: 'Class member', role: 'Student' },
+      content: String(post.content || ''),
+      createdAt: post.createdAt || new Date().toISOString(),
+    });
+    for (const [commentIndex, comment] of (post.comments || []).entries()) {
+      const commentId = legacyDocId(comment.id, `legacy-comment-${commentIndex + 1}`);
+      const commentRef = postRef.collection('comments').doc(commentId);
+      await queue(commentRef, {
+        author: comment.author || { name: 'Class member', role: 'Student' },
+        content: String(comment.content || ''),
+        createdAt: comment.createdAt || new Date().toISOString(),
+      });
+      for (const [replyIndex, reply] of (comment.replies || []).entries()) {
+        const replyId = legacyDocId(reply.id, `legacy-reply-${replyIndex + 1}`);
+        await queue(commentRef.collection('replies').doc(replyId), {
+          author: reply.author || { name: 'Class member', role: 'Student' },
+          content: String(reply.content || ''),
+          createdAt: reply.createdAt || new Date().toISOString(),
+        });
+      }
+    }
+  }
+  await flush();
+  await marker.create({ completedAt: new Date().toISOString() }).catch(async (error) => {
+    if (error.code !== 6 && error.code !== 'already-exists') throw error;
+  });
+}
+
+async function getClassroomPosts(firestore) {
+  await migrateLegacyClassroomPosts(firestore);
+  const postSnapshot = await firestore.collection('classroomPosts').get();
+  const posts = await Promise.all(postSnapshot.docs.map(async (postDoc) => {
+    const post = { id: postDoc.id, ...postDoc.data(), comments: [] };
+    const commentSnapshot = await postDoc.ref.collection('comments').get();
+    post.comments = await Promise.all(commentSnapshot.docs.map(async (commentDoc) => {
+      const comment = { id: commentDoc.id, ...commentDoc.data(), replies: [] };
+      const replySnapshot = await commentDoc.ref.collection('replies').get();
+      comment.replies = replySnapshot.docs
+        .map((replyDoc) => ({ id: replyDoc.id, ...replyDoc.data() }))
+        .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      return comment;
+    }));
+    post.comments.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+    return post;
+  }));
+  return posts.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+}
+
+function respondAuthError(res, error) {
+  if (error.status) return res.status(error.status).json({ error: error.message });
+  console.error('Firebase authentication request failed:', error);
+  return res.status(503).json({ error: 'Authentication services are temporarily unavailable.' });
+}
+
 const publicStudent = (s) => ({
   id: s.id,
   name: s.name,
@@ -195,6 +316,12 @@ function requireRegisteredStudent(req, res, next) {
     next();
   });
 }
+function requireClassroomInstructor(req, res, next) {
+  if (classroomRole(req.student) !== 'Lecturer') {
+    return res.status(403).json({ error: 'Only configured classroom lecturers can publish posts.' });
+  }
+  next();
+}
 function requireVerifier(req, res, next) {
   requireAuth(req, res, () => {
     const student = readStudents().find((s) => s.id === req.user.sub);
@@ -214,12 +341,16 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", 'https://www.gstatic.com'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https:'],
         mediaSrc: ["'self'", 'https:'],
         imgSrc: ["'self'", 'data:', 'https:'],
         fontSrc: ["'self'", 'https:', 'data:'],
-        connectSrc: ["'self'"],
+        connectSrc: [
+          "'self'",
+          'https://identitytoolkit.googleapis.com',
+          'https://securetoken.googleapis.com',
+        ],
       },
     },
   })
@@ -364,102 +495,118 @@ app.post('/api/enrollments/:enrollmentId/passcode', passcodeLimiter, (req, res) 
   res.status(201).json({ passcode, expiresAt: enrollment.passcodeExpiresAt });
 });
 
-// Register a student account
+// Link a Firebase account to an approved enrollment or an existing legacy account.
 app.post('/api/auth/register', authLimiter, async (req, res) => {
-  let name = String(req.body.name || '').trim();
-  let enrollmentToConsume = null;
-  const email = normalizeEmail(req.body.email);
-  const password = String(req.body.password || '');
+  try {
+    const identity = await verifyFirebaseToken(req);
+    const email = normalizeEmail(identity.email);
+    const uid = identity.uid;
+    const students = readStudents();
+    const existing = students.find((student) => student.id === uid || normalizeEmail(student.email) === email);
+    if (existing) {
+      if (existing.id !== uid && identity.email_verified) {
+        existing.id = uid;
+        delete existing.passwordHash;
+        writeStudents(students);
+        return res.json({ student: publicStudent(existing), linkedLegacyAccount: true });
+      } else if (existing.id !== uid) {
+        return res.status(403).json({ error: 'Verify your email address before linking this existing account.' });
+      } else {
+        return res.status(409).json({ error: 'An account with this email is already registered.' });
+      }
+    }
 
-  if (!name || name.length > 100) return res.status(400).json({ error: 'Please enter your full name.' });
-  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
-  if (password.length < 8 || password.length > 72) {
-    return res.status(400).json({ error: 'Password must be 8 to 72 characters.' });
-  }
-  if (isClassroomStaff(email) || verifierEmails.has(email)) {
-    if (!hasValidStaffSetupToken(req.body.staffSetupToken)) {
-      return res.status(403).json({ error: 'A valid institute staff setup key is required to create this account.' });
+    let name = String(req.body.name || '').trim();
+    let enrollmentToConsume = null;
+    let enrollmentProfile = null;
+    if (isClassroomStaff(email) || verifierEmails.has(email)) {
+      if (!hasValidStaffSetupToken(req.body.staffSetupToken)) {
+        return res.status(403).json({ error: 'A valid institute staff setup key is required to create this account.' });
+      }
+      if (!name || name.length > 100) return res.status(400).json({ error: 'Please enter your full name.' });
+    } else {
+      const enrollment = findEnrollmentByEmail(email);
+      const passcode = String(req.body.approvalCode || '').replace(/[\s-]/g, '').toUpperCase();
+      const suppliedHash = crypto.createHash('sha256').update(passcode).digest();
+      const storedHash = enrollment && enrollment.passcodeHash ? Buffer.from(enrollment.passcodeHash, 'hex') : Buffer.alloc(32);
+      const passcodeMatches = storedHash.length === suppliedHash.length && crypto.timingSafeEqual(storedHash, suppliedHash);
+      if (!enrollment || enrollment.status !== 'approved' || enrollment.passcodeStatus !== 'approved' ||
+          !hasCurrentPasscode(enrollment) || !passcodeMatches) {
+        return res.status(403).json({ error: 'Enter the valid passcode approved by enrollment staff. Your enrollment must also be approved.' });
+      }
+      name = enrollment.name;
+      enrollmentToConsume = { id: enrollment.id, passcodeHash: suppliedHash.toString('hex') };
     }
-  } else {
-    const enrollment = findEnrollmentByEmail(email);
-    const passcode = String(req.body.approvalCode || '').replace(/[\s-]/g, '').toUpperCase();
-    const suppliedHash = crypto.createHash('sha256').update(passcode).digest();
-    const storedHash = enrollment && enrollment.passcodeHash ? Buffer.from(enrollment.passcodeHash, 'hex') : Buffer.alloc(32);
-    const passcodeMatches = storedHash.length === suppliedHash.length && crypto.timingSafeEqual(storedHash, suppliedHash);
-    if (!enrollment || enrollment.status !== 'approved' || enrollment.passcodeStatus !== 'approved' ||
-        !hasCurrentPasscode(enrollment) || !passcodeMatches) {
-      return res.status(403).json({ error: 'Enter the valid passcode approved by enrollment staff. Your enrollment must also be approved.' });
-    }
-    name = enrollment.name;
-    enrollmentToConsume = { id: enrollment.id, passcodeHash: suppliedHash.toString('hex') };
-  }
-  if (findByEmail(email)) return res.status(409).json({ error: 'An account with this email already exists.' });
 
-  const passwordHash = await bcrypt.hash(password, 12);
-  const students = readStudents();
-  if (students.some((existing) => existing.email === email)) {
-    return res.status(409).json({ error: 'An account with this email already exists.' });
-  }
-  let enrollmentRecords;
-  let enrollmentProfile = null;
-  if (enrollmentToConsume) {
-    enrollmentRecords = readEnrollments();
-    const enrollment = enrollmentRecords.find((item) => item.id === enrollmentToConsume.id);
-    if (!enrollment || enrollment.status !== 'approved' || enrollment.passcodeStatus !== 'approved' ||
-        !hasCurrentPasscode(enrollment) || enrollment.passcodeHash !== enrollmentToConsume.passcodeHash) {
-      return res.status(409).json({ error: 'This approval passcode has already been used or expired.' });
+    let enrollmentRecords;
+    if (enrollmentToConsume) {
+      enrollmentRecords = readEnrollments();
+      const enrollment = enrollmentRecords.find((item) => item.id === enrollmentToConsume.id);
+      if (!enrollment || enrollment.status !== 'approved' || enrollment.passcodeStatus !== 'approved' ||
+          !hasCurrentPasscode(enrollment) || enrollment.passcodeHash !== enrollmentToConsume.passcodeHash) {
+        return res.status(409).json({ error: 'This approval passcode has already been used or expired.' });
+      }
+      enrollment.passcodeStatus = 'used';
+      enrollment.passcodeUsedAt = new Date().toISOString();
+      enrollmentProfile = {
+        id: enrollment.id,
+        phone: enrollment.phone,
+        program: enrollment.program,
+        submittedAt: enrollment.submittedAt,
+      };
     }
-    enrollment.passcodeStatus = 'used';
-    enrollment.passcodeUsedAt = new Date().toISOString();
-    enrollmentProfile = {
-      id: enrollment.id,
-      phone: enrollment.phone,
-      program: enrollment.program,
-      submittedAt: enrollment.submittedAt,
+
+    const student = {
+      id: uid,
+      name,
+      email,
+      ...(enrollmentProfile ? {
+        phone: enrollmentProfile.phone,
+        program: enrollmentProfile.program,
+        enrollmentId: enrollmentProfile.id,
+        enrolledAt: enrollmentProfile.submittedAt,
+      } : {}),
+      createdAt: new Date().toISOString(),
     };
+    students.push(student);
+    writeStudents(students);
+    if (enrollmentRecords) writeEnrollments(enrollmentRecords);
+    res.status(201).json({ student: publicStudent(student) });
+  } catch (error) {
+    respondAuthError(res, error);
   }
-  const student = {
-    id: crypto.randomUUID(),
-    name,
-    email,
-    ...(enrollmentProfile ? {
-      phone: enrollmentProfile.phone,
-      program: enrollmentProfile.program,
-      enrollmentId: enrollmentProfile.id,
-      enrolledAt: enrollmentProfile.submittedAt,
-    } : {}),
-    passwordHash,
-    createdAt: new Date().toISOString(),
-  };
-  students.push(student);
-  writeStudents(students);
-  if (enrollmentRecords) writeEnrollments(enrollmentRecords);
-
-  issueSession(res, student);
-  res.status(201).json({ student: publicStudent(student) });
 });
 
-// Sign in with student email + password
+// Verify Firebase sign-in, enforce enrollment access, then issue the site's HTTP-only session cookie.
 app.post('/api/auth/login', authLimiter, async (req, res) => {
-  const email = normalizeEmail(req.body.email);
-  const password = String(req.body.password || '');
-  if (!EMAIL_RE.test(email) || !password) {
-    return res.status(400).json({ error: 'Enter your email and password.' });
-  }
-
-  const student = findByEmail(email);
-  // Always run bcrypt so response time doesn't reveal whether the email exists.
-  const ok = await bcrypt.compare(password, student ? student.passwordHash : DUMMY_HASH);
-  if (!student || !ok) return res.status(401).json({ error: 'Invalid email or password.' });
-  if (!isClassroomStaff(email) && !verifierEmails.has(email)) {
-    const enrollment = findEnrollmentByEmail(email);
-    if (!enrollment || enrollment.status !== 'approved') {
-      return res.status(403).json({ error: 'Your student enrollment is not approved. Contact the institute for help.' });
+  try {
+    const identity = await verifyFirebaseToken(req);
+    if (!identity.email_verified) {
+      return res.status(403).json({ error: 'Verify your email address before signing in.' });
     }
+    const email = normalizeEmail(identity.email);
+    const students = readStudents();
+    let student = students.find((item) => item.id === identity.uid);
+    if (!student) {
+      student = students.find((item) => normalizeEmail(item.email) === email);
+      if (student) {
+        student.id = identity.uid;
+        delete student.passwordHash;
+        writeStudents(students);
+      }
+    }
+    if (!student) return res.status(403).json({ error: 'Create your account with your approved enrollment passcode first.' });
+    if (!isClassroomStaff(email) && !verifierEmails.has(email)) {
+      const enrollment = findEnrollmentByEmail(email);
+      if (!enrollment || enrollment.status !== 'approved') {
+        return res.status(403).json({ error: 'Your student enrollment is not approved. Contact the institute for help.' });
+      }
+    }
+    issueSession(res, student);
+    res.json({ student: publicStudent(student) });
+  } catch (error) {
+    respondAuthError(res, error);
   }
-
-  issueSession(res, student);
-  res.json({ student: publicStudent(student) });
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -536,19 +683,21 @@ app.get('/api/classroom/access', requireRegisteredStudent, (req, res) => {
   res.json({ student: publicStudent(req.student), role: classroomRole(req.student) });
 });
 
-app.get('/api/classroom/posts', requireRegisteredStudent, (req, res) => {
-  const posts = readClassroomPosts()
-    .slice()
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  res.json({ posts });
+app.get('/api/classroom/posts', requireRegisteredStudent, async (req, res) => {
+  try {
+    const posts = await getClassroomPosts(getFirebaseServices().firestore);
+    res.json({ posts });
+  } catch (error) {
+    console.error('Could not load classroom posts from Firestore:', error);
+    res.status(503).json({ error: 'The classroom is temporarily unavailable.' });
+  }
 });
 
-app.post('/api/classroom/posts', requireRegisteredStudent, classroomLimiter, (req, res) => {
+app.post('/api/classroom/posts', requireRegisteredStudent, requireClassroomInstructor, classroomLimiter, async (req, res) => {
   const content = String(req.body.content || '').trim();
   if (!content || content.length > 2000) {
     return res.status(400).json({ error: 'A post must be between 1 and 2,000 characters.' });
   }
-  const posts = readClassroomPosts();
   const post = {
     id: crypto.randomUUID(),
     author: classroomAuthor(req.student),
@@ -556,20 +705,26 @@ app.post('/api/classroom/posts', requireRegisteredStudent, classroomLimiter, (re
     createdAt: new Date().toISOString(),
     comments: [],
   };
-  posts.push(post);
-  writeClassroomPosts(posts);
-  res.status(201).json({ post });
+  try {
+    const firestore = getFirebaseServices().firestore;
+    await migrateLegacyClassroomPosts(firestore);
+    await firestore.collection('classroomPosts').doc(post.id).create({
+      author: post.author,
+      content: post.content,
+      createdAt: post.createdAt,
+    });
+    res.status(201).json({ post });
+  } catch (error) {
+    console.error('Could not save classroom post to Firestore:', error);
+    res.status(503).json({ error: 'The post could not be saved. Please try again.' });
+  }
 });
 
-app.post('/api/classroom/posts/:postId/comments', requireRegisteredStudent, classroomLimiter, (req, res) => {
+app.post('/api/classroom/posts/:postId/comments', requireRegisteredStudent, classroomLimiter, async (req, res) => {
   const content = String(req.body.content || '').trim();
   if (!content || content.length > 1000) {
     return res.status(400).json({ error: 'A comment must be between 1 and 1,000 characters.' });
   }
-  const posts = readClassroomPosts();
-  const post = posts.find((item) => item.id === req.params.postId);
-  if (!post) return res.status(404).json({ error: 'Classroom post not found.' });
-
   const comment = {
     id: crypto.randomUUID(),
     author: classroomAuthor(req.student),
@@ -577,30 +732,51 @@ app.post('/api/classroom/posts/:postId/comments', requireRegisteredStudent, clas
     createdAt: new Date().toISOString(),
     replies: [],
   };
-  post.comments.push(comment);
-  writeClassroomPosts(posts);
-  res.status(201).json({ comment });
+  try {
+    const firestore = getFirebaseServices().firestore;
+    await migrateLegacyClassroomPosts(firestore);
+    const postRef = firestore.collection('classroomPosts').doc(req.params.postId);
+    if (!(await postRef.get()).exists) return res.status(404).json({ error: 'Classroom post not found.' });
+    await postRef.collection('comments').doc(comment.id).create({
+      author: comment.author,
+      content: comment.content,
+      createdAt: comment.createdAt,
+    });
+    res.status(201).json({ comment });
+  } catch (error) {
+    console.error('Could not save classroom comment to Firestore:', error);
+    res.status(503).json({ error: 'The comment could not be saved. Please try again.' });
+  }
 });
 
-app.post('/api/classroom/posts/:postId/comments/:commentId/replies', requireRegisteredStudent, classroomLimiter, (req, res) => {
+app.post('/api/classroom/posts/:postId/comments/:commentId/replies', requireRegisteredStudent, classroomLimiter, async (req, res) => {
   const content = String(req.body.content || '').trim();
   if (!content || content.length > 1000) {
     return res.status(400).json({ error: 'A reply must be between 1 and 1,000 characters.' });
   }
-  const posts = readClassroomPosts();
-  const post = posts.find((item) => item.id === req.params.postId);
-  const comment = post && post.comments.find((item) => item.id === req.params.commentId);
-  if (!comment) return res.status(404).json({ error: 'Classroom comment not found.' });
-
   const reply = {
     id: crypto.randomUUID(),
     author: classroomAuthor(req.student),
     content,
     createdAt: new Date().toISOString(),
   };
-  comment.replies.push(reply);
-  writeClassroomPosts(posts);
-  res.status(201).json({ reply });
+  try {
+    const firestore = getFirebaseServices().firestore;
+    await migrateLegacyClassroomPosts(firestore);
+    const commentRef = firestore
+      .collection('classroomPosts').doc(req.params.postId)
+      .collection('comments').doc(req.params.commentId);
+    if (!(await commentRef.get()).exists) return res.status(404).json({ error: 'Classroom comment not found.' });
+    await commentRef.collection('replies').doc(reply.id).create({
+      author: reply.author,
+      content: reply.content,
+      createdAt: reply.createdAt,
+    });
+    res.status(201).json({ reply });
+  } catch (error) {
+    console.error('Could not save classroom reply to Firestore:', error);
+    res.status(503).json({ error: 'The reply could not be saved. Please try again.' });
+  }
 });
 
 // ---- Static site (whitelisted so server code and data are never exposed) ----

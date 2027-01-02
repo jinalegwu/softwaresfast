@@ -72,7 +72,13 @@ Core commitments:
 ### Frontend
 - **HTML5** - Semantic markup
 - **CSS3** - Modern styling with gradients, animations, and responsive design
-- **JavaScript (Vanilla)** - Interactive features without dependencies
+- **JavaScript (Vanilla + Firebase SDK for the student portal)** - Interactive website features and Firebase email/password sign-in
+
+### Student portal backend
+- **Node.js and Express** - Enrollment approval, session authorization, and application API
+- **Firebase Authentication** - Student and staff email/password sign-in
+- **Cloud Firestore** - Classroom posts, comments, and replies
+- Enrollment records and account profiles currently remain in protected backend JSON files
 
 ### Features
 - **Responsive Design** - Mobile-first approach with breakpoints at 768px and 480px
@@ -139,7 +145,7 @@ git clone https://github.com/jinalegwu/softwaresfast.git
 cd softwaresfast
 ```
 
-3. Open the `index.html` file in your browser:
+3. For the public marketing pages, open the `index.html` file in your browser:
 ```bash
 open index.html
 ```
@@ -150,18 +156,20 @@ python -m http.server 8000
 # Then visit http://localhost:8000
 ```
 
+Student login, enrollment, and classroom features require Node.js and Firebase configuration; see [BACKEND.md](BACKEND.md).
+
 ## Deployment
 
 ### Option 1: GitHub Pages
 1. Push code to `main` branch
 2. Go to repository Settings → Pages
 3. Select `main` branch as source
-4. Site will be available at `https://jinalegwu.github.io/softwaresfast`
+4. This serves the static marketing pages only. Student login, enrollment, and classroom features require the Node backend described in [BACKEND.md](BACKEND.md).
 
 ### Option 2: Traditional Hosting
-1. Upload all files to your hosting provider
-2. Ensure `index.html` is in the root directory
-3. Access through your custom domain
+1. Use a host that supports running a Node.js server
+2. Configure the environment variables and Firebase services described in [BACKEND.md](BACKEND.md)
+3. Deploy the application and point the custom domain to that host
 
 ### Option 3: Deploy with Custom Domain
 1. Purchase domain (e.g., softwaresfast.com)
