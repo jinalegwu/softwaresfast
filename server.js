@@ -214,12 +214,12 @@ app.use(
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.jsdelivr.net'],
         styleSrc: ["'self'", "'unsafe-inline'", 'https:'],
         mediaSrc: ["'self'", 'https:'],
         imgSrc: ["'self'", 'data:', 'https:'],
         fontSrc: ["'self'", 'https:', 'data:'],
-        connectSrc: ["'self'"],
+        connectSrc: ["'self'", 'https://*.supabase.co'],
       },
     },
   })

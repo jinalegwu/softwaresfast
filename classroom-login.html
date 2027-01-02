@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Sign in to the Softwaresfast Institute classroom.">
+  <title>Classroom login | Softwaresfast Institute</title>
+  <style>
+    :root { color-scheme: light; --green: #123d2b; --dark: #0c2e20; --gold: #d4af37; --ink: #17251d; --muted: #637268; --paper: #fff; --canvas: #f3f7f3; --line: #dce7de; --danger: #a52c25; --success: #17643b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; color: var(--ink); background: var(--canvas); font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif; }
+    .topbar { background: var(--dark); color: #fff; }
+    .topbar-inner, main { width: min(720px, calc(100% - 2rem)); margin: 0 auto; }
+    .topbar-inner { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    .brand { color: var(--gold); font-weight: 900; letter-spacing: .07em; text-decoration: none; }
+    .topbar a:not(.brand) { color: #fff; }
+    main { padding: 3rem 0; }
+    h1 { margin: .4rem 0 .6rem; color: var(--dark); font-size: clamp(2rem, 6vw, 3rem); }
+    .intro, .hint { color: var(--muted); line-height: 1.6; }
+    .card { margin-top: 1.5rem; padding: clamp(1.2rem, 4vw, 2rem); background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 10px 24px rgba(12,46,32,.06); }
+    .tabs { display: flex; gap: .5rem; margin-bottom: 1.2rem; }
+    .tabs button, .submit { border: 0; border-radius: 9px; padding: .7rem 1rem; font: inherit; font-weight: 800; cursor: pointer; }
+    .tabs button { color: var(--green); background: #e8f1e9; }
+    .tabs button.active, .submit { color: #fff; background: var(--green); }
+    .field { margin: 1rem 0; }
+    label { display: block; margin-bottom: .35rem; font-weight: 750; }
+    input { width: 100%; min-height: 46px; padding: .7rem .8rem; border: 1px solid #cbd9ce; border-radius: 9px; font: inherit; }
+    input:focus { outline: 3px solid rgba(26,92,58,.14); border-color: var(--green); }
+    .submit { width: 100%; margin-top: .5rem; }
+    button:disabled { opacity: .58; cursor: wait; }
+    .status { min-height: 1.4rem; margin: 1rem 0 0; color: var(--muted); line-height: 1.5; }
+    .status.error { color: var(--danger); font-weight: 700; }
+    .status.success { color: var(--success); font-weight: 700; }
+    .hidden { display: none; }
+    @media (max-width: 520px) { .topbar-inner { align-items: flex-start; flex-direction: column; padding: .8rem 0; } }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="institute.html">SOFTWARESFAST INSTITUTE</a>
+      <a href="classroom.html">Back to classroom</a>
+    </div>
+  </header>
+  <main>
+    <p class="intro">Classroom account</p>
+    <h1>Sign in or create an account</h1>
+    <p class="intro">After creating an account, ask institute staff to add you to the classroom. Only enrolled classroom members can see posts or participate.</p>
+    <section class="card" aria-label="Classroom account form">
+      <div class="tabs" role="tablist" aria-label="Account action">
+        <button type="button" class="active" id="loginTab" role="tab" aria-selected="true">Sign in</button>
+        <button type="button" id="registerTab" role="tab" aria-selected="false">Create account</button>
+      </div>
+      <form id="authForm" novalidate>
+        <div class="field hidden" id="nameField">
+          <label for="displayName">Name shown in the classroom</label>
+          <input id="displayName" type="text" autocomplete="name" maxlength="100">
+        </div>
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" type="email" autocomplete="email" required>
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" type="password" autocomplete="current-password" minlength="8" required>
+          <p class="hint hidden" id="passwordHint">Use at least 8 characters.</p>
+        </div>
+        <button class="submit" id="submitButton" type="submit">Sign in</button>
+        <p class="status" id="status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+  </main>
+  <script src="supabase-config.js"></script>
+  <script type="module">
+    import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/+esm';
+
+    const config = window.SOFTWARESFAST_SUPABASE;
+    const configured = Boolean(config &&
+      /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(config.url) &&
+      config.anonKey && config.anonKey !== 'YOUR_SUPABASE_ANON_OR_PUBLISHABLE_KEY');
+    const supabase = configured ? createClient(config.url, config.anonKey) : null;
+    const form = document.getElementById('authForm');
+    const status = document.getElementById('status');
+    const nameField = document.getElementById('nameField');
+    const nameInput = document.getElementById('displayName');
+    const emailInput = document.getElementById('email');
+    const passwordInput = document.getElementById('password');
+    const passwordHint = document.getElementById('passwordHint');
+    const submitButton = document.getElementById('submitButton');
+    const loginTab = document.getElementById('loginTab');
+    const registerTab = document.getElementById('registerTab');
+    let mode = 'login';
+
+    function setStatus(message, type = '') {
+      status.textContent = message;
+      status.className = `status ${type}`;
+    }
+
+    function setMode(next) {
+      mode = next;
+      const registering = mode === 'register';
+      nameField.classList.toggle('hidden', !registering);
+      passwordHint.classList.toggle('hidden', !registering);
+      passwordInput.autocomplete = registering ? 'new-password' : 'current-password';
+      submitButton.textContent = registering ? 'Create account' : 'Sign in';
+      loginTab.classList.toggle('active', !registering);
+      registerTab.classList.toggle('active', registering);
+      loginTab.setAttribute('aria-selected', String(!registering));
+      registerTab.setAttribute('aria-selected', String(registering));
+      setStatus(configured ? '' : 'Add your Supabase project URL and anon/publishable key to supabase-config.js first.', configured ? '' : 'error');
+    }
+
+    loginTab.addEventListener('click', () => setMode('login'));
+    registerTab.addEventListener('click', () => setMode('register'));
+    if (!configured) submitButton.disabled = true;
+
+    function friendlyError(error) {
+      if (error.message?.includes('Invalid login credentials')) return 'Email or password is incorrect.';
+      if (error.message?.includes('User already registered')) return 'An account already exists for this email. Sign in instead.';
+      if (error.message?.includes('Password should be at least')) return 'Use a password with at least 8 characters.';
+      return error.message || 'The request failed. Please try again.';
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!supabase) return;
+      const email = emailInput.value.trim().toLowerCase();
+      const password = passwordInput.value;
+      const displayName = nameInput.value.trim();
+      if (!email || !password) return setStatus('Enter your email and password.', 'error');
+      if (mode === 'register' && (!displayName || displayName.length > 100)) {
+        return setStatus('Enter a name between 1 and 100 characters.', 'error');
+      }
+
+      submitButton.disabled = true;
+      setStatus(mode === 'register' ? 'Creating account…' : 'Signing in…');
+      try {
+        if (mode === 'register') {
+          const { data, error } = await supabase.auth.signUp({
+            email,
+            password,
+            options: {
+              data: { display_name: displayName },
+              emailRedirectTo: new URL('classroom.html', window.location.href).href,
+            },
+          });
+          if (error) throw error;
+          passwordInput.value = '';
+          setStatus(
+            data.session
+              ? 'Account created. Staff must add you to the classroom before you can see its content.'
+              : 'Check your email to confirm your account. After confirmation, sign in and ask staff to add you to the classroom.',
+            'success'
+          );
+        } else {
+          const { error } = await supabase.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+          window.location.replace('classroom.html');
+        }
+      } catch (error) {
+        setStatus(friendlyError(error), 'error');
+      } finally {
+        submitButton.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

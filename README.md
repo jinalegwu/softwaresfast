@@ -72,7 +72,14 @@ Core commitments:
 ### Frontend
 - **HTML5** - Semantic markup
 - **CSS3** - Modern styling with gradients, animations, and responsive design
-- **JavaScript (Vanilla)** - Interactive features without dependencies
+- **JavaScript (Vanilla + Supabase client for the classroom)** - Interactive features and static-site classroom access
+
+### Classroom backend
+- **Supabase Auth** - Classroom email/password sign-in
+- **Supabase Postgres** - Classroom posts, comments, replies, and memberships
+- **Row Level Security** - Database-enforced classroom membership and instructor permissions
+
+See [SUPABASE.md](SUPABASE.md) for project setup, SQL, configuration, and trusted membership management. The enrollment page and manual enrollment process are unchanged.
 
 ### Features
 - **Responsive Design** - Mobile-first approach with breakpoints at 768px and 480px
@@ -139,7 +146,7 @@ git clone https://github.com/jinalegwu/softwaresfast.git
 cd softwaresfast
 ```
 
-3. Open the `index.html` file in your browser:
+3. Open the `index.html` file in your browser for the static marketing pages:
 ```bash
 open index.html
 ```
@@ -152,22 +159,13 @@ python -m http.server 8000
 
 ## Deployment
 
-### Option 1: GitHub Pages
+### GitHub Pages
 1. Push code to `main` branch
 2. Go to repository Settings → Pages
 3. Select `main` branch as source
-4. Site will be available at `https://jinalegwu.github.io/softwaresfast`
+4. Configure Supabase as described in [SUPABASE.md](SUPABASE.md) for the classroom sign-in and feed.
 
-### Option 2: Traditional Hosting
-1. Upload all files to your hosting provider
-2. Ensure `index.html` is in the root directory
-3. Access through your custom domain
-
-### Option 3: Deploy with Custom Domain
-1. Purchase domain (e.g., softwaresfast.com)
-2. Point domain DNS to hosting provider
-3. Upload website files
-4. Configure domain settings in hosting control panel
+The Node backend still serves existing enrollment/reviewer/attendance API routes when deployed on a Node host. GitHub Pages does not run that backend; this Supabase classroom implementation does not require it.
 
 ## Customization Guide
 

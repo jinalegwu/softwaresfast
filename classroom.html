@@ -50,6 +50,8 @@
     .classroom-heading { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; margin: 1.5rem 0 .75rem; }
     .classroom-heading h2 { margin: 0; color: var(--green-dark); font-size: 1.4rem; }
     .member-label { color: var(--muted); font-size: .85rem; text-align: right; }
+    .classroom-actions { display: flex; justify-content: flex-end; align-items: center; gap: .7rem; margin: -.25rem 0 .8rem; }
+    .signout-button { border: 1px solid var(--line); border-radius: 9px; padding: .45rem .7rem; color: var(--green-dark); background: #fff; font-weight: 750; cursor: pointer; }
     .verified { display: inline-flex; align-items: center; gap: .35rem; margin-top: .2rem; color: var(--success); font-weight: 800; }
     .verified-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: #fff; background: var(--success); font-size: .7rem; }
     .composer { padding: 1.2rem; }
@@ -90,6 +92,7 @@
       .verify-button { width: 100%; }
       .classroom-heading { align-items: flex-start; flex-direction: column; }
       .member-label { text-align: left; }
+      .classroom-actions { align-items: flex-start; flex-direction: column; }
       .composer-footer { align-items: stretch; flex-direction: column; }
       .composer-footer .submit-button { width: 100%; }
       .comment-form, .reply-form { align-items: stretch; flex-direction: column; }
@@ -104,7 +107,7 @@
       <nav class="nav-links" aria-label="Main navigation">
         <a href="index.html">Main site</a>
         <a href="institute.html">Institute</a>
-        <a href="login.html?next=classroom">Student login</a>
+        <a href="classroom-login.html">Classroom login</a>
       </nav>
     </div>
   </header>
@@ -113,15 +116,15 @@
     <section class="hero" aria-labelledby="page-title">
       <div class="eyebrow">Learn together</div>
       <h1 id="page-title">Classroom</h1>
-      <p>A shared space for lecturers and students to post announcements, ask questions, and keep the conversation going with comments and replies.</p>
+      <p>A shared space for lecturers to post announcements and classroom members to discuss with comments and replies.</p>
     </section>
 
     <section class="access-card" aria-labelledby="access-title">
       <div class="access-copy">
-        <h2 id="access-title">Verify your student access</h2>
-        <p>Only students whose enrollment has been approved by institute staff can open the classroom feed.</p>
+        <h2 id="access-title">Classroom access</h2>
+        <p>Sign in with your classroom account. Institute staff must add your account as a classroom member before you can participate.</p>
       </div>
-      <button class="verify-button" id="verifyButton" type="button">Verify access</button>
+      <button class="verify-button" id="verifyButton" type="button">Check access</button>
     </section>
     <p class="access-status" id="accessStatus" role="status" aria-live="polite">Your classroom is locked until your account is verified.</p>
 
@@ -130,7 +133,11 @@
         <h2>Class conversation</h2>
         <div class="member-label" id="memberLabel"></div>
       </div>
-      <form class="composer" id="postForm">
+      <div class="classroom-actions">
+        <span class="member-label" id="signedInLabel"></span>
+        <button class="signout-button" id="signOutButton" type="button">Sign out</button>
+      </div>
+      <form class="composer" id="postForm" hidden>
         <label for="postContent">Share a message with the class</label>
         <textarea id="postContent" maxlength="2000" placeholder="Post an announcement, question, or class update..." required></textarea>
         <div class="composer-footer">
@@ -139,30 +146,36 @@
         </div>
       </form>
       <div class="feed" id="feed" aria-live="polite"></div>
-      <p class="footer-note">Classroom access is checked by the server. Lecturer labels are assigned to registered accounts configured by the institute.</p>
+      <p class="footer-note">Access and posting permissions are enforced by Supabase Row Level Security. Only instructors can publish posts; classroom members can comment and reply.</p>
     </section>
   </main>
 
-  <script>
+  <script src="supabase-config.js"></script>
+  <script type="module">
+    import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.8/+esm';
+
     const verifyButton = document.getElementById('verifyButton');
     const accessStatus = document.getElementById('accessStatus');
     const classroom = document.getElementById('classroom');
     const memberLabel = document.getElementById('memberLabel');
+    const signedInLabel = document.getElementById('signedInLabel');
+    const signOutButton = document.getElementById('signOutButton');
     const feed = document.getElementById('feed');
     const postForm = document.getElementById('postForm');
     const postContent = document.getElementById('postContent');
     const postStatus = document.getElementById('postStatus');
+    const config = window.SOFTWARESFAST_SUPABASE;
+    const configured = Boolean(config &&
+      /^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(config.url) &&
+      config.anonKey && config.anonKey !== 'YOUR_SUPABASE_ANON_OR_PUBLISHABLE_KEY');
+    const supabase = configured ? createClient(config.url, config.anonKey) : null;
     let verified = false;
+    let currentUser = null;
+    let currentMembership = null;
 
-    async function request(url, options = {}) {
-      const response = await fetch(url, {
-        credentials: 'same-origin',
-        ...options,
-        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || (response.status === 401 ? 'Please sign in with a registered account.' : 'The classroom request failed.'));
-      return data;
+    function ensureNoError(result) {
+      if (result.error) throw result.error;
+      return result.data;
     }
 
     function element(tag, className, text) {
@@ -241,53 +254,168 @@
     }
 
     async function loadPosts() {
-      const data = await request('/api/classroom/posts');
-      renderPosts(data.posts);
+      const posts = ensureNoError(await supabase
+        .from('posts')
+        .select('id, classroom_id, author_id, content, created_at')
+        .eq('classroom_id', currentMembership.classroom_id)
+        .order('created_at', { ascending: false }));
+
+      if (!posts.length) {
+        renderPosts([]);
+        return;
+      }
+
+      const comments = ensureNoError(await supabase
+        .from('comments')
+        .select('id, post_id, author_id, content, created_at')
+        .in('post_id', posts.map((post) => post.id))
+        .order('created_at'));
+      const replies = comments.length
+        ? ensureNoError(await supabase
+          .from('replies')
+          .select('id, post_id, comment_id, author_id, content, created_at')
+          .in('comment_id', comments.map((comment) => comment.id))
+          .order('created_at'))
+        : [];
+      const memberRows = ensureNoError(await supabase
+        .from('classroom_memberships')
+        .select('user_id, role')
+        .eq('classroom_id', currentMembership.classroom_id));
+      const authors = [...new Set([
+        ...posts.map((post) => post.author_id),
+        ...comments.map((comment) => comment.author_id),
+        ...replies.map((reply) => reply.author_id),
+      ])];
+      const profileRows = authors.length
+        ? ensureNoError(await supabase.from('profiles').select('user_id, display_name').in('user_id', authors))
+        : [];
+
+      const profiles = new Map(profileRows.map((profile) => [profile.user_id, profile.display_name]));
+      const roles = new Map(memberRows.map((member) => [
+        member.user_id,
+        member.role === 'instructor' ? 'Lecturer' : 'Student',
+      ]));
+      const commentById = new Map(comments.map((comment) => [comment.id, {
+        id: comment.id,
+        content: comment.content,
+        createdAt: comment.created_at,
+        author: { name: profiles.get(comment.author_id) || 'Class member', role: roles.get(comment.author_id) || 'Student' },
+        replies: [],
+      }]));
+      replies.forEach((reply) => {
+        const parent = commentById.get(reply.comment_id);
+        if (parent) {
+          parent.replies.push({
+            id: reply.id,
+            content: reply.content,
+            createdAt: reply.created_at,
+            author: { name: profiles.get(reply.author_id) || 'Class member', role: roles.get(reply.author_id) || 'Student' },
+          });
+        }
+      });
+      const commentsByPost = new Map();
+      comments.forEach((comment) => {
+        const list = commentsByPost.get(comment.post_id) || [];
+        list.push(commentById.get(comment.id));
+        commentsByPost.set(comment.post_id, list);
+      });
+
+      renderPosts(posts.map((post) => ({
+        id: post.id,
+        content: post.content,
+        createdAt: post.created_at,
+        author: { name: profiles.get(post.author_id) || 'Class member', role: roles.get(post.author_id) || 'Student' },
+        comments: commentsByPost.get(post.id) || [],
+      })));
     }
 
-    verifyButton.addEventListener('click', async () => {
+    function showAccessError(error) {
+      verified = false;
+      classroom.classList.remove('visible');
+      accessStatus.className = 'access-status error';
+      accessStatus.textContent = error.message || 'Could not check classroom access.';
+      verifyButton.textContent = 'Try again';
+      verifyButton.disabled = false;
+    }
+
+    async function checkAccess() {
+      if (!configured) {
+        showAccessError(new Error('The classroom is not configured yet. Add the Supabase URL and anon/publishable key to supabase-config.js.'));
+        return;
+      }
       verifyButton.disabled = true;
       verifyButton.textContent = 'Checking...';
       accessStatus.className = 'access-status';
-      accessStatus.textContent = 'Checking your registered account...';
+      accessStatus.textContent = 'Checking your signed-in account...';
       try {
-        const data = await request('/api/classroom/access');
+        const { data: { user }, error: userError } = await supabase.auth.getUser();
+        if (userError) throw userError;
+        if (!user) {
+          window.location.replace('classroom-login.html');
+          return;
+        }
+        currentUser = user;
+        const membership = ensureNoError(await supabase
+          .from('classroom_memberships')
+          .select('classroom_id, role, classrooms(name)')
+          .eq('user_id', user.id)
+          .maybeSingle());
+        if (!membership) {
+          throw new Error('Your account is signed in but is not a classroom member yet. Ask institute staff to add you.');
+        }
+        currentMembership = membership;
         verified = true;
+        postForm.hidden = membership.role !== 'instructor';
         classroom.classList.add('visible');
-        const mark = element('span', 'verified-mark', '✓');
-        mark.setAttribute('aria-hidden', 'true');
-        const badge = element('span', 'verified', 'Approved student');
-        badge.prepend(mark);
-        memberLabel.replaceChildren(document.createTextNode(`${data.student.name} · ${data.role}`), document.createElement('br'), badge);
+        const roleLabel = membership.role === 'instructor' ? 'Lecturer' : 'Classroom member';
+        memberLabel.textContent = membership.classrooms?.name || 'Classroom';
+        signedInLabel.textContent = `${user.user_metadata?.display_name || user.email} · ${roleLabel}`;
         accessStatus.className = 'access-status success';
-        accessStatus.textContent = 'Student enrollment verified. Welcome to the classroom.';
+        accessStatus.textContent = 'Classroom access verified.';
         verifyButton.textContent = 'Access verified';
         await loadPosts();
       } catch (error) {
-        verified = false;
-        classroom.classList.remove('visible');
+        showAccessError(error);
+      }
+    }
+
+    verifyButton.addEventListener('click', async () => {
+      await checkAccess();
+    });
+
+    signOutButton.addEventListener('click', async () => {
+      signOutButton.disabled = true;
+      try {
+        const { error } = await supabase.auth.signOut();
+        if (error) throw error;
+        window.location.replace('classroom-login.html');
+      } catch (error) {
+        signOutButton.disabled = false;
         accessStatus.className = 'access-status error';
-        accessStatus.textContent = `${error.message} Make sure the backend is online and your enrollment is approved.`;
-        verifyButton.textContent = 'Try verification again';
-        verifyButton.disabled = false;
+        accessStatus.textContent = error.message || 'Could not sign out. Please try again.';
       }
     });
 
     postForm.addEventListener('submit', async (event) => {
       event.preventDefault();
-      if (!verified) return;
+      if (!verified || currentMembership?.role !== 'instructor') return;
       postStatus.className = 'form-status';
       postStatus.textContent = 'Publishing...';
       const button = postForm.querySelector('button[type="submit"]');
       button.disabled = true;
       try {
-        await request('/api/classroom/posts', { method: 'POST', body: JSON.stringify({ content: postContent.value }) });
+        const { error } = await supabase.from('posts').insert({
+          classroom_id: currentMembership.classroom_id,
+          author_id: currentUser.id,
+          content: postContent.value.trim(),
+        });
+        if (error) throw error;
         postContent.value = '';
         postStatus.textContent = '';
         await loadPosts();
       } catch (error) {
         postStatus.className = 'form-status error';
-        postStatus.textContent = error.message;
+        postStatus.textContent = error.message || 'The post could not be published.';
       } finally {
         button.disabled = false;
       }
@@ -301,18 +429,34 @@
       const button = form.querySelector('button');
       button.disabled = true;
       try {
-        const endpoint = form.dataset.kind === 'comment'
-          ? `/api/classroom/posts/${encodeURIComponent(form.dataset.postId)}/comments`
-          : `/api/classroom/posts/${encodeURIComponent(form.dataset.postId)}/comments/${encodeURIComponent(form.dataset.commentId)}/replies`;
-        await request(endpoint, { method: 'POST', body: JSON.stringify({ content: input.value }) });
+        const table = form.dataset.kind === 'comment' ? 'comments' : 'replies';
+        const row = form.dataset.kind === 'comment'
+          ? { post_id: form.dataset.postId, author_id: currentUser.id, content: input.value.trim() }
+          : {
+            post_id: form.dataset.postId,
+            comment_id: form.dataset.commentId,
+            author_id: currentUser.id,
+            content: input.value.trim(),
+          };
+        const { error } = await supabase.from(table).insert(row);
+        if (error) throw error;
         await loadPosts();
       } catch (error) {
         button.disabled = false;
-        input.setCustomValidity(error.message);
+        input.setCustomValidity(error.message || 'Your message could not be saved.');
         input.reportValidity();
         input.addEventListener('input', () => input.setCustomValidity(''), { once: true });
       }
     });
+
+    if (!configured) {
+      verifyButton.textContent = 'Configuration required';
+      verifyButton.disabled = true;
+      accessStatus.className = 'access-status error';
+      accessStatus.textContent = 'Add the Supabase project URL and anon/publishable key to supabase-config.js before using the classroom.';
+    } else {
+      checkAccess();
+    }
   </script>
 </body>
 </html>
