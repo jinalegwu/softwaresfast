@@ -2,6 +2,8 @@
 
 The site now ships with a small Node/Express backend that authenticates students by **email + password**.
 
+> The static GitHub Pages classroom uses Supabase directly for classroom sign-in, posts, comments, and replies. See [SUPABASE.md](SUPABASE.md) for the current static classroom setup. The Node classroom API below remains for deployments that run this backend; GitHub Pages cannot run it. The enrollment page and manual enrollment process are unchanged.
+
 ## Run locally
 
 ```bash
